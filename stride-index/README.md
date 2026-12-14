@@ -96,12 +96,12 @@ Derive `StrideIndex` on structs and enums built from those primitives — unit e
 ```rust
 use stride_index::{StrideIndex, BoundedUsize, binned_f32, primitives::BoundedI32};
 
-binned_f32!(Health, 0.0, 100.0, 5);
+binned_f32!(Health, 0.0, 100.0, 5); // Generates `Health` and `HealthBounds`
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `FacingView`
 pub enum Facing { North, East, South, West }
 
-#[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
+#[derive(Clone, Copy, Debug, PartialEq, StrideIndex)] // Generates `StateView`
 pub struct State {
     pub x: BoundedI32<0, 9>,
     pub y: BoundedI32<0, 9>,
@@ -109,7 +109,7 @@ pub struct State {
     pub hp: Health,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `ActionView`
 pub enum Action {
     Wait,
     Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> },
@@ -127,29 +127,38 @@ assert_eq!(Action::CARDINALITY, 1 + 9 + 4);      // 14
 ```rust
 use stride_index::StrideIndex;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `StateActionView<S, A>`
 pub struct StateAction<S: StrideIndex, A: StrideIndex> {
     pub state: S,
     pub action: A,
 }
 ```
 
-### 5. Put it all together
+### 5. Inspect and mutate fields with generated `*View` types
+
+Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as `ViewOf<T>`) in the same module, implementing `StrideView`. For structs, it mirrors every field with that field's own view, letting you inspect or sweep individual dimensions in-place without reconstructing the whole value:
+
+```rust
+let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
+
+// `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
+let mut view: StateView = state.to_view();
+assert_eq!(view.x.range(), 0..10);
+
+// Mutate a field by its `0..CARDINALITY` index (not its domain value),
+// or from a typed domain value via `.index()`:
+view.x.set(5).unwrap();
+view.facing.set_unchecked(Facing::East.index());
+assert_eq!(State::from_view(view).x, BoundedI32::from(5));
+assert_eq!(State::from_view(view).facing, Facing::East);
+assert_eq!(view.index(), State::from_view(view).index());
+```
+
+### 6. Put it all together
 
 Now allocate a single flat table for the entire `State × Action` space, index directly with `.index()`, and sweep all actions for a fixed state in-place through the generated view's `range()` and `set_unchecked()`:
 
 ```rust
-# use stride_index::{StrideIndex, StrideView, BoundedUsize, binned_f32, primitives::BoundedI32};
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
-# pub struct StateAction<S: StrideIndex, A: StrideIndex> { pub state: S, pub action: A }
-# binned_f32!(Health, 0.0, 100.0, 5);
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
-# pub enum Facing { North, East, South, West }
-# #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
-# pub struct State { pub x: BoundedI32<0, 9>, pub y: BoundedI32<0, 9>, pub facing: Facing, pub hp: Health }
-# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
-# pub enum Action { Wait, Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> }, Cast(BoundedUsize<4>) }
-
 type QKey = StateAction<State, Action>;
 assert_eq!(QKey::CARDINALITY, 28_000);
 
@@ -159,8 +168,8 @@ let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.in
 let target = Action::Cast(BoundedUsize::new(2).unwrap());
 q_table[QKey { state, action: target }.index()] = 1.0;
 
-// Fix `state` and sweep all 14 actions in-place via the subview:
-let mut view = QKey { state, action: Action::Wait }.to_view();
+// Fix `state` and sweep all 14 actions in-place via the generated `StateActionView`:
+let mut view: StateActionView<State, Action> = QKey { state, action: Action::Wait }.to_view();
 let best_action = view.action.range()
     .map(|a| {
         view.action.set_unchecked(a);
@@ -186,12 +195,12 @@ assert_eq!(best_action, target);
 
 ## Guides & Examples
 
-Detailed guides are in [`docs/`](https://github.com/DmitriyBalmashnov/stride-index/tree/main/stride-index/docs) (and embedded directly into the corresponding module docs on docs.rs):
+API documentation and module guides are published on [docs.rs/stride-index](https://docs.rs/stride-index) (source in [`docs/`](https://github.com/DmitriyBalmashnov/stride-index/tree/main/stride-index/docs)):
 
-- **Static indexing, views, row-major layout & subviews**: module `stride` / [`docs/stride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/stride.md)
-- **Runtime-bounded indexing & blanket impl**: module `dynstride` / [`docs/dynstride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/dynstride.md)
-- **Built-in primitives**: module `primitives` / [`docs/primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/primitives.md)
-- **Implementing custom primitives**: [`docs/custom_primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/custom_primitives.md)
+- **Static indexing, views, row-major layout & subviews**: [`stride` on docs.rs](https://docs.rs/stride-index/latest/stride_index/stride/index.html) / [`docs/stride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/stride.md)
+- **Runtime-bounded indexing & blanket impl**: [`dynstride` on docs.rs](https://docs.rs/stride-index/latest/stride_index/dynstride/index.html) / [`docs/dynstride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/dynstride.md)
+- **Built-in primitives**: [`primitives` on docs.rs](https://docs.rs/stride-index/latest/stride_index/primitives/index.html) / [`docs/primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/primitives.md)
+- **Implementing custom primitives**: [`custom_primitives` on docs.rs](https://docs.rs/stride-index/latest/stride_index/primitives/custom_primitives/index.html) / [`docs/custom_primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/custom_primitives.md)
 
 Runnable examples (`cargo run --example <name>`):
 - [`state_action`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/state_action.rs) — generic `StateAction<S, A>` + nested `State` + payload `Action` enum

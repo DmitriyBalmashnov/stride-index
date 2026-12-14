@@ -43,4 +43,4 @@ assert_eq!(decoded.index(), flat_idx);
 
 ## Implementing Custom Primitives
 
-Need a custom leaf primitive (e.g., a domain bitfield, non-uniform float bins, or an external newtype)? See [Implementing Custom Primitives](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/custom_primitives.md) for full manual `StrideIndex` and `DynStrideIndex` examples.
+Need a custom leaf primitive (e.g., a domain bitfield, non-uniform float bins, or an external newtype)? See [`custom_primitives`] for full manual [`StrideIndex`](crate::StrideIndex) and [`DynStrideIndex`](crate::DynStrideIndex) examples.

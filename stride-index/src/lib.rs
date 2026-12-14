@@ -1,5 +1,213 @@
 #![no_std]
-#![doc = include_str!("../README.md")]
+//! A `#![no_std]`, zero-cost, type-driven multidimensional index-mapping library for Rust.
+//!
+//! Formally, `stride-index` solves [mixed-radix indexing](https://en.wikipedia.org/wiki/Mixed_radix)
+//! using [Horner's method](https://en.wikipedia.org/wiki/Horner%27s_method) for incremental evaluation.
+//!
+//! Informally, `stride-index` keeps track of the indices and multiplication ordering of constructs like:
+//!
+//! ```rust,ignore
+//! let (max_idx, max_value) = data
+//!     .iter()
+//!     .enumerate()
+//!     .max_by(|(_, a), (_, b)| a.total_cmp(b))
+//!     .unwrap();
+//!
+//! // Without stride-index:
+//! let (x, y, z) = some_coord();
+//! let value = data[x * HEIGHT * DEPTH + y * DEPTH + z];
+//! let max_coords = (
+//!     max_idx / (HEIGHT * DEPTH), // x
+//!     (max_idx / DEPTH) % HEIGHT, // y
+//!     max_idx % DEPTH,            // z
+//! );
+//!
+//! // With stride-index:
+//! let coord = some_coord();
+//! let value = data[coord.index()];
+//! let max_coords = Coord::from_index(max_idx)?;
+//! // (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)?` when bounds are only known at runtime)
+//! ```
+//!
+//! ## Quick Start
+//!
+//! ### 1. Start with bounded primitives
+//!
+//! Every indexed type bottoms out in bounded leaf primitives whose cardinality is known.
+//! `stride-index` ships with the common ones out of the box:
+//!
+//! **[`primitives::BoundedI32<MIN, MAX>`]** — an inclusive compile-time bounded signed integer (`CARDINALITY = MAX - MIN + 1`):
+//!
+//! ```rust
+//! use stride_index::{StrideIndex, primitives::BoundedI32};
+//!
+//! let delta = BoundedI32::<-1, 1>::from(0);
+//! assert_eq!(BoundedI32::<-1, 1>::CARDINALITY, 3);
+//! assert_eq!(delta.index(), 1); // -1 -> 0, 0 -> 1, 1 -> 2
+//! ```
+//!
+//! **[`BoundedUsize<N>`]** — a zero-cost `#[repr(transparent)]` index in `0..N`:
+//!
+//! ```rust
+//! use stride_index::{StrideIndex, BoundedUsize};
+//!
+//! let slot = BoundedUsize::<4>::new(2).unwrap();
+//! assert_eq!(BoundedUsize::<4>::CARDINALITY, 4);
+//! assert_eq!(slot.index(), 2);
+//! ```
+//!
+//! **[`primitives::BinnedF32`] / [`primitives::BinnedF64`]** — continuous floats uniformly discretized
+//! into compile-time bins via [`binned_f32!`] / [`binned_f64!`]:
+//!
+//! ```rust
+//! use stride_index::{StrideIndex, binned_f32};
+//!
+//! binned_f32!(Health, 0.0, 100.0, 5); // 5 equal bins over [0.0, 100.0]
+//! let hp = Health::from(85.0);
+//! assert_eq!(Health::CARDINALITY, 5);
+//! assert_eq!(hp.index(), 4);
+//! ```
+//!
+//! See [`primitives`] for runtime-bounded primitives ([`primitives::DynBoundedI32`], [`DynBoundedUsize`])
+//! and [`primitives::custom_primitives`] for implementing [`StrideIndex`] / [`DynStrideIndex`] manually.
+//!
+//! ### 2. Compose structs and enums
+//!
+//! Derive [`StrideIndex`] on structs and enums built from those primitives — unit enums, nested structs,
+//! and enums with tuple or named payloads all compose automatically:
+//!
+//! ```rust
+//! use stride_index::{StrideIndex, BoundedUsize, binned_f32, primitives::BoundedI32};
+//!
+//! binned_f32!(Health, 0.0, 100.0, 5); // Generates `Health` and `HealthBounds`
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `FacingView`
+//! pub enum Facing { North, East, South, West }
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)] // Generates `StateView`
+//! pub struct State {
+//!     pub x: BoundedI32<0, 9>,
+//!     pub y: BoundedI32<0, 9>,
+//!     pub facing: Facing,
+//!     pub hp: Health,
+//! }
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `ActionView`
+//! pub enum Action {
+//!     Wait,
+//!     Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> },
+//!     Cast(BoundedUsize<4>),
+//! }
+//!
+//! assert_eq!(State::CARDINALITY, 10 * 10 * 4 * 5); // 2,000
+//! assert_eq!(Action::CARDINALITY, 1 + 9 + 4);      // 14
+//! ```
+//!
+//! ### 3. Wrap in generic containers
+//!
+//! `#[derive(StrideIndex)]` also works on generic structs and enums, so you can build reusable wrappers
+//! like a `(State, Action)` pair:
+//!
+//! ```rust
+//! use stride_index::StrideIndex;
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `StateActionView<S, A>`
+//! pub struct StateAction<S: StrideIndex, A: StrideIndex> {
+//!     pub state: S,
+//!     pub action: A,
+//! }
+//! ```
+//!
+//! ### 4. Inspect and mutate fields with generated `*View` types
+//!
+//! Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as
+//! [`ViewOf<T>`]) in the same module, implementing [`StrideView`]. For structs, it mirrors every
+//! field with that field's own view, letting you inspect or sweep individual dimensions in-place
+//! without reconstructing the whole value:
+//!
+//! ```rust
+//! # use stride_index::{StrideIndex, StrideView, binned_f32, primitives::BoundedI32};
+//! # binned_f32!(Health, 0.0, 100.0, 5);
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! # pub enum Facing { North, East, South, West }
+//! # #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
+//! # pub struct State { pub x: BoundedI32<0, 9>, pub y: BoundedI32<0, 9>, pub facing: Facing, pub hp: Health }
+//! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
+//!
+//! // `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
+//! let mut view: StateView = state.to_view();
+//! assert_eq!(view.x.range(), 0..10);
+//!
+//! // Mutate a field by its `0..CARDINALITY` index (not its domain value),
+//! // or from a typed domain value via `.index()`:
+//! view.x.set(5).unwrap();
+//! view.facing.set_unchecked(Facing::East.index());
+//! assert_eq!(State::from_view(view).x, BoundedI32::from(5));
+//! assert_eq!(State::from_view(view).facing, Facing::East);
+//! assert_eq!(view.index(), State::from_view(view).index());
+//! ```
+//!
+//! ### 5. Put it all together
+//!
+//! Allocate a single flat table for the entire `State × Action` space, index directly with
+//! [`StrideIndex::index`], and sweep all actions for a fixed state in-place through the generated
+//! [`StrideView`]'s [`StrideView::range`] and [`StrideView::set_unchecked`]:
+//!
+//! ```rust
+//! # use stride_index::{StrideIndex, StrideView, BoundedUsize, binned_f32, primitives::BoundedI32};
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! # pub struct StateAction<S: StrideIndex, A: StrideIndex> { pub state: S, pub action: A }
+//! # binned_f32!(Health, 0.0, 100.0, 5);
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! # pub enum Facing { North, East, South, West }
+//! # #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
+//! # pub struct State { pub x: BoundedI32<0, 9>, pub y: BoundedI32<0, 9>, pub facing: Facing, pub hp: Health }
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! # pub enum Action { Wait, Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> }, Cast(BoundedUsize<4>) }
+//! type QKey = StateAction<State, Action>;
+//! assert_eq!(QKey::CARDINALITY, 28_000);
+//!
+//! let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
+//!
+//! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
+//! let target = Action::Cast(BoundedUsize::new(2).unwrap());
+//! q_table[QKey { state, action: target }.index()] = 1.0;
+//!
+//! // Fix `state` and sweep all 14 actions in-place via the generated `StateActionView`:
+//! let mut view: StateActionView<State, Action> = QKey { state, action: Action::Wait }.to_view();
+//! let best_action = view.action.range()
+//!     .map(|a| {
+//!         view.action.set_unchecked(a);
+//!         (a, q_table[view.index()])
+//!     })
+//!     .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
+//!     .map(|(a, _)| Action::from_index_unchecked(a))
+//!     .unwrap();
+//!
+//! assert_eq!(best_action, target);
+//! ```
+//!
+//! ## Generated Identifiers
+//!
+//! The derive and helper macros emit companion types into the **same module** with the **same visibility** as the annotated type `Foo`:
+//! - `#[derive(StrideIndex)]` generates **`FooView`** (implementing [`StrideView`]).
+//! - `#[derive(DynStrideIndex)]` generates **`FooView`**, **`FooSpec`**, and — for enums — **`Foo<Variant>Spec`** for each non-unit variant.
+//! - [`binned_f32!`] / [`binned_f64!`] generate **`Name`** and **`NameBounds`**.
+//!
+//! ## Module Guides
+//!
+//! - [`stride`] — [`StrideIndex`], [`StrideView`], row-major layout, cache locality, and subview slicing.
+//! - [`dynstride`] — [`DynStrideIndex`], runtime specs, and the blanket impl for static types.
+//! - [`primitives`] — built-in bounded integer, binned float, and view primitives.
+//! - [`primitives::custom_primitives`] — implementing [`StrideIndex`] and [`DynStrideIndex`] manually.
+//! - [`prelude`] — minimal re-export of core traits, [`IndexOutOfBoundsError`], and derives.
+//!
+//! ## Features & Portability
+//!
+//! - **`#![no_std]`**: enabled unconditionally with zero heap allocations.
+//! - **`derive`** *(default)*: re-exports `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]`.
+//! - **`serde`** *(optional)*: enables `no_std`-compatible `Serialize`/`Deserialize` on built-in primitives and specs.
+//! - **32-bit / `wasm32` safety helpers**: [`assert_fits_u32`], [`fits_u32`], and [`dyn_fits_u32`].
 
 extern crate self as stride_index;
 

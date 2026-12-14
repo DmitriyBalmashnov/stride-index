@@ -4,7 +4,7 @@ Most composite types should just use `#[derive(StrideIndex)]` or `#[derive(DynSt
 
 ## 1. Manual `StrideIndex` (Compile-Time Bounds)
 
-Implement [`StrideIndex`] and reuse [`BoundedView<Self>`] as your `View` type so you get a zero-cost `#[repr(transparent)]` `StrideView` for free:
+Implement [`StrideIndex`](crate::StrideIndex) and reuse [`BoundedView<Self>`](crate::BoundedView) as your `View` type so you get a zero-cost `#[repr(transparent)]` [`StrideView`](crate::StrideView) for free:
 
 ```rust
 use stride_index::{BoundedView, StrideIndex};
@@ -56,7 +56,7 @@ Once `StrideIndex` is implemented:
 
 ## 2. Manual `DynStrideIndex` (Runtime Bounds)
 
-For a leaf type whose domain depends on a runtime `Spec`, implement [`DynStrideIndex`] and reuse [`DynBoundedUsize`] as your `View` type. Your `Spec` must satisfy `Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`:
+For a leaf type whose domain depends on a runtime `Spec`, implement [`DynStrideIndex`](crate::DynStrideIndex) and reuse [`DynBoundedUsize`](crate::DynBoundedUsize) as your `View` type. Your `Spec` must satisfy `Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`:
 
 ```rust
 use stride_index::{DynBoundedUsize, DynStrideIndex};

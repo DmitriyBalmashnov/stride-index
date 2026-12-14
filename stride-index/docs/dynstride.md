@@ -4,8 +4,8 @@ Use [`DynStrideIndex`] when dimension bounds are only known at runtime (e.g. loa
 
 ## Blanket Implementation
 
-Every static `T: StrideIndex` automatically implements `DynStrideIndex<Spec = ()>`. This means:
-- Generic containers only need to target `DynStrideIndex` to support both static and dynamic spaces.
+Every static `T:` [`StrideIndex`] automatically implements `DynStrideIndex<Spec = ()>`. This means:
+- Generic containers only need to target [`DynStrideIndex`] to support both static and dynamic spaces.
 - Static and dynamic fields can be mixed freely inside `#[derive(DynStrideIndex)]` structs and enums.
 
 ## Generated Identifiers
