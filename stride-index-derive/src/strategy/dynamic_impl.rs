@@ -1,0 +1,524 @@
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{Generics, Ident, Visibility};
+
+use super::{EnumStrategy, FieldMapping, StructEmissionData, StructStrategy};
+use crate::codegen::{
+    EnumDeriveCollector, emit_struct_debug, emit_struct_hash, emit_struct_partial_eq,
+    emit_variant_debug_arm, emit_variant_eq_arm, field_decode_step, generate_horner_fold,
+    generate_view_mixed_radix, to_snake_case,
+};
+use crate::model::{ContainerFields, FieldBinding, GenericsContext, stride_index_crate};
+
+pub struct DynamicStrategy;
+
+impl StructStrategy for DynamicStrategy {
+    fn generics_context<'a>(&self, generics: &'a Generics) -> GenericsContext<'a> {
+        GenericsContext::from_syn(generics, "DynStrideIndex")
+    }
+
+    fn map_field(&self, vis: &Visibility, f: &FieldBinding, _: usize) -> FieldMapping {
+        let krate = stride_index_crate();
+        let (ty, acc) = (&f.ty, f.accessor());
+        let spec_acc = quote!(&spec.#acc);
+
+        FieldMapping {
+            spec_field_def: Some(f.def_token(vis, quote!(<#ty as #krate::DynStrideIndex>::Spec))),
+            view_field_def: f.def_token(vis, quote!(<#ty as #krate::DynStrideIndex>::View)),
+            to_view_init: f
+                .init_token(quote!(#krate::DynStrideIndex::to_view_with(&self.#acc, #spec_acc))),
+            from_view_init: f
+                .init_token(quote!(#krate::DynStrideIndex::from_view_with(view.#acc, #spec_acc))),
+            decode_step: field_decode_step(&f.ty, &f.val_id, Some(&spec_acc)),
+            read_accessor: quote!(&self.#acc),
+            mut_accessor: quote!(&mut self.#acc),
+            spec_accessor: Some(spec_acc),
+        }
+    }
+
+    fn spec_block(
+        &self,
+        vis: &Visibility,
+        name: &Ident,
+        gen_ctx: &GenericsContext,
+        container: &ContainerFields,
+        fields: &[FieldBinding],
+        spec_fields: &[TokenStream],
+    ) -> Option<TokenStream> {
+        let spec_name = format_ident!("{}Spec", name);
+        let struct_generics = &gen_ctx.struct_generics;
+        let impl_generics = &gen_ctx.impl_generics;
+        let ty_generics = &gen_ctx.ty_generics;
+        let where_clause = &gen_ctx.where_clause;
+        let spec_def =
+            container.emit_struct_def(vis, &spec_name, struct_generics, where_clause, spec_fields);
+        let spec_debug = emit_struct_debug(&spec_name, container, fields);
+        let spec_eq = emit_struct_partial_eq(container, fields);
+        let spec_hash = emit_struct_hash(fields);
+
+        Some(quote! {
+            #spec_def
+            impl #impl_generics ::core::marker::Copy for #spec_name #ty_generics #where_clause {}
+            impl #impl_generics ::core::clone::Clone for #spec_name #ty_generics #where_clause {
+                #[inline(always)]
+                fn clone(&self) -> Self { *self }
+            }
+            impl #impl_generics ::core::fmt::Debug for #spec_name #ty_generics #where_clause { fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result { #spec_debug } }
+            impl #impl_generics ::core::cmp::PartialEq for #spec_name #ty_generics #where_clause { fn eq(&self, other: &Self) -> ::core::primitive::bool { #spec_eq } }
+            impl #impl_generics ::core::cmp::Eq for #spec_name #ty_generics #where_clause {}
+            impl #impl_generics ::core::hash::Hash for #spec_name #ty_generics #where_clause {
+                fn hash<__H: ::core::hash::Hasher>(&self, state: &mut __H) { #spec_hash }
+            }
+        })
+    }
+
+    fn view_generics(
+        &self,
+        _: usize,
+        gen_ctx: &GenericsContext,
+    ) -> (TokenStream, TokenStream, Option<TokenStream>) {
+        let struct_generics = &gen_ctx.struct_generics;
+        let ty_generics = &gen_ctx.ty_generics;
+        (
+            quote!(#struct_generics),
+            quote!(#ty_generics),
+            gen_ctx.where_clause.clone(),
+        )
+    }
+
+    fn trait_impl(
+        &self,
+        name: &Ident,
+        gen_ctx: &GenericsContext,
+        _: &ContainerFields,
+        _: &[FieldBinding],
+        d: &StructEmissionData,
+    ) -> TokenStream {
+        let krate = stride_index_crate();
+        let (impl_generics, ty_generics, where_clause) = (
+            &gen_ctx.impl_generics,
+            &gen_ctx.ty_generics,
+            &gen_ctx.where_clause,
+        );
+        let (spec_name, view_name) = (d.spec_name, d.view_name);
+        let (card_expr, index_expr, to_view_inst, from_view_inst, decodes, constructor) = (
+            d.cardinality_expr,
+            d.index_expr,
+            d.to_view_inst,
+            d.from_view_inst,
+            d.decodes,
+            d.constructor,
+        );
+
+        quote! {
+            impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
+                type Spec = #spec_name #ty_generics;
+                type View = #view_name #ty_generics;
+                #[inline(always)] fn cardinality(spec: &Self::Spec) -> ::core::primitive::usize { #card_expr }
+                #[inline(always)] fn index_with(&self, spec: &Self::Spec) -> ::core::primitive::usize { #index_expr }
+                #[inline(always)] fn to_view_with(&self, spec: &Self::Spec) -> Self::View { #to_view_inst }
+                #[inline(always)] fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self { #from_view_inst }
+                #[allow(unused_mut, unused_variables)]
+                fn from_index_unchecked_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                    let mut state = index;
+                    #(#decodes)*
+                    #constructor
+                }
+            }
+        }
+    }
+
+    fn unit_struct_impl(
+        &self,
+        vis: &Visibility,
+        name: &Ident,
+        gen_ctx: &GenericsContext,
+    ) -> TokenStream {
+        let krate = stride_index_crate();
+        let spec_name = format_ident!("{}Spec", name);
+        let view_name = format_ident!("{}View", name);
+        let (impl_generics, ty_generics, where_clause) = (
+            &gen_ctx.impl_generics,
+            &gen_ctx.ty_generics,
+            &gen_ctx.where_clause,
+        );
+
+        quote! {
+            #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #vis struct #spec_name;
+            #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #vis struct #view_name;
+            impl #krate::StrideView for #view_name {
+                #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
+                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..1 }
+                #[inline(always)] fn set_unchecked(&mut self, _val: ::core::primitive::usize) {}
+            }
+            impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
+                type Spec = #spec_name #ty_generics;
+                type View = #view_name #ty_generics;
+                #[inline(always)] fn cardinality(_: &Self::Spec) -> ::core::primitive::usize { 1 }
+                #[inline(always)] fn index_with(&self, _: &Self::Spec) -> ::core::primitive::usize { 0 }
+                #[inline(always)] fn from_index_unchecked_with(_: ::core::primitive::usize, _: &Self::Spec) -> Self { Self }
+                #[inline(always)] fn to_view_with(&self, _: &Self::Spec) -> Self::View { #view_name }
+                #[inline(always)] fn from_view_with(_: Self::View, _: &Self::Spec) -> Self { Self }
+            }
+        }
+    }
+
+    fn phantom_spec_field(
+        &self,
+        vis: &Visibility,
+        gen_ctx: &GenericsContext,
+        is_named: bool,
+    ) -> Option<TokenStream> {
+        gen_ctx.phantom_def(vis, is_named)
+    }
+
+    fn phantom_view_field(
+        &self,
+        vis: &Visibility,
+        gen_ctx: &GenericsContext,
+        is_named: bool,
+    ) -> Option<TokenStream> {
+        gen_ctx.phantom_def(vis, is_named)
+    }
+
+    fn phantom_to_view_init(
+        &self,
+        gen_ctx: &GenericsContext,
+        is_named: bool,
+    ) -> Option<TokenStream> {
+        gen_ctx.phantom_init(is_named)
+    }
+}
+
+impl EnumStrategy for DynamicStrategy {
+    fn generics_context<'a>(&self, generics: &'a Generics) -> GenericsContext<'a> {
+        GenericsContext::from_syn(generics, "DynStrideIndex")
+    }
+
+    fn push_unit_variant(
+        &self,
+        col: &mut EnumDeriveCollector,
+        name: &Ident,
+        view_name: &Ident,
+        var_ident: &Ident,
+        container: &ContainerFields,
+        gen_ctx: &GenericsContext,
+    ) {
+        col.push_unit_variant(name, view_name, var_ident, container, gen_ctx, true);
+    }
+
+    fn push_composite_variant(
+        &self,
+        col: &mut EnumDeriveCollector,
+        vis: &Visibility,
+        name: &Ident,
+        view_name: &Ident,
+        var_ident: &Ident,
+        container: &ContainerFields,
+        gen_ctx: &GenericsContext,
+    ) {
+        let krate = stride_index_crate();
+        let empty_vis: syn::Visibility = syn::parse_quote!();
+        let fields = container.bindings();
+        let var_spec_field = format_ident!("{}_spec", to_snake_case(&var_ident.to_string()));
+        let spec_name = format_ident!("{}Spec", name);
+        let ty_generics = &gen_ctx.ty_generics;
+
+        let get_spec_access = |f: &FieldBinding| -> TokenStream {
+            if container.is_named() {
+                let id = f.ident.as_ref().unwrap();
+                quote!(&spec.#var_spec_field.#id)
+            } else if fields.len() == 1 {
+                quote!(&spec.#var_spec_field)
+            } else {
+                let idx = syn::Index::from(f.index);
+                quote!(&spec.#var_spec_field.#idx)
+            }
+        };
+
+        if container.is_named() {
+            let sub_spec_name = format_ident!("{}{}Spec", name, var_ident);
+            let sub_spec_fields: Vec<_> = fields
+                .iter()
+                .map(|f| {
+                    let id = f.ident.as_ref().unwrap();
+                    let ty = &f.ty;
+                    quote!(pub #id: <#ty as #krate::DynStrideIndex>::Spec)
+                })
+                .collect();
+
+            col.sub_spec_struct_defs.push(quote! {
+                #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+                #vis struct #sub_spec_name { #(#sub_spec_fields),* }
+            });
+            col.spec_struct_fields
+                .push(quote!(pub #var_spec_field: #sub_spec_name));
+
+            let v_fields: Vec<TokenStream> = fields
+                .iter()
+                .map(|f| {
+                    let ty = &f.ty;
+                    f.def_token(&empty_vis, quote!(<#ty as #krate::DynStrideIndex>::View))
+                })
+                .chain([
+                    quote!(__offset: ::core::primitive::usize),
+                    quote!(__total: ::core::primitive::usize),
+                    quote!(__spec: #spec_name #ty_generics),
+                ])
+                .collect();
+            col.view_variants
+                .push(quote!(#var_ident { #(#v_fields),* }));
+        } else {
+            let spec_types: Vec<_> = fields
+                .iter()
+                .map(|f| {
+                    let ty = &f.ty;
+                    quote!(<#ty as #krate::DynStrideIndex>::Spec)
+                })
+                .collect();
+            if fields.len() == 1 {
+                col.spec_struct_fields
+                    .push(quote!(pub #var_spec_field: #(#spec_types)*));
+            } else {
+                col.spec_struct_fields
+                    .push(quote!(pub #var_spec_field: ( #(#spec_types),* )));
+            }
+
+            let v_types: Vec<TokenStream> = fields
+                .iter()
+                .map(|f| {
+                    let ty = &f.ty;
+                    quote!(<#ty as #krate::DynStrideIndex>::View)
+                })
+                .chain([
+                    quote!(::core::primitive::usize),
+                    quote!(::core::primitive::usize),
+                    quote!(#spec_name #ty_generics),
+                ])
+                .collect();
+            col.view_variants.push(quote!(#var_ident ( #(#v_types),* )));
+        }
+
+        let field_data: Vec<_> = fields
+            .iter()
+            .map(|f| {
+                let val_id = &f.val_id;
+                let spec_acc = get_spec_access(f);
+                (&f.ty, quote!(#val_id), Some(spec_acc))
+            })
+            .collect();
+        let horner = generate_horner_fold(&field_data);
+        let offset = col.current_offset();
+        let val_pat = container.wrap_destructure(&quote!(#name::#var_ident));
+
+        let var_index_expr = &horner.index_expr;
+        let var_card = &horner.cardinality_expr;
+
+        col.index_arms
+            .push(quote!(#val_pat => #offset + #var_index_expr));
+        col.cardinality_terms.push(var_card.clone());
+
+        let to_v_inits: Vec<_> = fields
+            .iter()
+            .map(|f| {
+                let val_id = &f.val_id;
+                let spec_acc = get_spec_access(f);
+                f.init_token(quote!(#krate::DynStrideIndex::to_view_with(#val_id, #spec_acc)))
+            })
+            .chain([
+                if container.is_named() {
+                    quote!(__offset: #offset)
+                } else {
+                    quote!(#offset)
+                },
+                if container.is_named() {
+                    quote!(__total: <Self as #krate::DynStrideIndex>::cardinality(spec))
+                } else {
+                    quote!(<Self as #krate::DynStrideIndex>::cardinality(spec))
+                },
+                if container.is_named() {
+                    quote!(__spec: *spec)
+                } else {
+                    quote!(*spec)
+                },
+            ])
+            .collect();
+        let to_v_inst = container.wrap_instantiation(&quote!(#view_name::#var_ident), &to_v_inits);
+        col.to_view_arms.push(quote!(#val_pat => #to_v_inst));
+
+        let from_v_inits: Vec<_> = fields
+            .iter()
+            .map(|f| {
+                let val_id = &f.val_id;
+                let spec_acc = get_spec_access(f);
+                f.init_token(quote!(#krate::DynStrideIndex::from_view_with(#val_id, #spec_acc)))
+            })
+            .collect();
+        let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);
+
+        let val_ids: Vec<_> = fields.iter().map(|f| &f.val_id).collect();
+        let read_accs: Vec<_> = val_ids.iter().map(|v| quote!(#v)).collect();
+        let radix = generate_view_mixed_radix(&read_accs, &read_accs);
+        let dynamic_horner = radix.index_expr;
+
+        if container.is_named() {
+            let orig_ids: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
+            col.from_view_arms.push(
+                quote!(#view_name::#var_ident { #(#orig_ids: #val_ids),*, .. } => #from_v_inst),
+            );
+            col.view_index_arms.push(
+                quote!(#view_name::#var_ident { #(#orig_ids: #val_ids),*, __offset, .. } => *__offset + #dynamic_horner),
+            );
+            col.view_range_arms
+                .push(quote!(#view_name::#var_ident { __total, .. } => 0..*__total));
+            col.view_spec_arms
+                .push(quote!(#view_name::#var_ident { __spec, .. } => *__spec));
+        } else {
+            col.from_view_arms.push(
+                quote!(#view_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => #from_v_inst),
+            );
+            col.view_index_arms.push(
+                quote!(#view_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => *_offset + #dynamic_horner),
+            );
+            col.view_range_arms
+                .push(quote!(#view_name::#var_ident ( .., _total, _spec ) => 0..*_total));
+            col.view_spec_arms
+                .push(quote!(#view_name::#var_ident ( .., _spec ) => *_spec));
+        }
+
+        col.view_debug_arms.push(emit_variant_debug_arm(
+            view_name, var_ident, container, fields, true,
+        ));
+        col.view_eq_arms.push(emit_variant_eq_arm(
+            view_name, var_ident, container, fields, true,
+        ));
+
+        let decodes: Vec<_> = fields
+            .iter()
+            .rev()
+            .map(|f| {
+                let (val_id, spec_acc) = (&f.val_id, get_spec_access(f));
+                field_decode_step(&f.ty, val_id, Some(&spec_acc))
+            })
+            .collect();
+        let cons_inits: Vec<_> = fields
+            .iter()
+            .map(|f| {
+                let val_id = &f.val_id;
+                f.init_token(quote!(#val_id))
+            })
+            .collect();
+        let cons = container.wrap_instantiation(&quote!(#name::#var_ident), &cons_inits);
+        let var_card = &horner.cardinality_expr;
+
+        col.from_index_branches.push(quote! {
+            let card = #var_card;
+            if state < card {
+                #(#decodes)*
+                return #cons;
+            }
+            state -= card;
+        });
+
+        col.previous_cards.push(var_card.clone());
+    }
+
+    fn spec_block(
+        &self,
+        col: &EnumDeriveCollector,
+        vis: &Visibility,
+        name: &Ident,
+        gen_ctx: &GenericsContext,
+    ) -> Option<TokenStream> {
+        let spec_name = format_ident!("{}Spec", name);
+        let struct_generics = &gen_ctx.struct_generics;
+        let where_clause = &gen_ctx.where_clause;
+        let (sub_specs, spec_fields) = (&col.sub_spec_struct_defs, &col.spec_struct_fields);
+        Some(quote! {
+            #(#sub_specs)*
+            #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #vis struct #spec_name #struct_generics #where_clause { #(#spec_fields),* }
+        })
+    }
+
+    fn view_stride_impl(
+        &self,
+        col: &EnumDeriveCollector,
+        name: &Ident,
+        view_name: &Ident,
+        gen_ctx: &GenericsContext,
+        _: &TokenStream,
+    ) -> TokenStream {
+        let krate = stride_index_crate();
+        let (impl_generics, ty_generics, where_clause) = (
+            &gen_ctx.impl_generics,
+            &gen_ctx.ty_generics,
+            &gen_ctx.where_clause,
+        );
+        let (view_index_arms, view_range_arms, view_spec_arms) = (
+            &col.view_index_arms,
+            &col.view_range_arms,
+            &col.view_spec_arms,
+        );
+
+        quote! {
+            impl #impl_generics #krate::StrideView for #view_name #ty_generics #where_clause {
+                #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#view_index_arms,)* } }
+                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { match self { #(#view_range_arms,)* } }
+                #[inline(always)] fn set_unchecked(&mut self, val: ::core::primitive::usize) {
+                    let spec = match self { #(#view_spec_arms,)* };
+                    *self = <#name #ty_generics as #krate::DynStrideIndex>::from_index_unchecked_with(val, &spec)
+                        .to_view_with(&spec);
+                }
+            }
+        }
+    }
+
+    fn trait_impl(
+        &self,
+        col: &EnumDeriveCollector,
+        name: &Ident,
+        gen_ctx: &GenericsContext,
+        total_cardinality: &TokenStream,
+    ) -> TokenStream {
+        let krate = stride_index_crate();
+        let spec_name = format_ident!("{}Spec", name);
+        let view_name = format_ident!("{}View", name);
+        let (impl_generics, ty_generics, where_clause) = (
+            &gen_ctx.impl_generics,
+            &gen_ctx.ty_generics,
+            &gen_ctx.where_clause,
+        );
+        let (index_arms, to_view_arms, from_view_arms, from_index_branches) = (
+            &col.index_arms,
+            &col.to_view_arms,
+            &col.from_view_arms,
+            &col.from_index_branches,
+        );
+
+        quote! {
+            impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
+                type Spec = #spec_name #ty_generics;
+                type View = #view_name #ty_generics;
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn cardinality(spec: &Self::Spec) -> ::core::primitive::usize { #total_cardinality }
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn index_with(&self, spec: &Self::Spec) -> ::core::primitive::usize { match self { #(#index_arms,)* } }
+                #[inline(always)] fn to_view_with(&self, spec: &Self::Spec) -> Self::View { match self { #(#to_view_arms,)* } }
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self { match view { #(#from_view_arms,)* } }
+                #[allow(unused_mut, unused_variables)]
+                fn from_index_unchecked_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                    let mut state = index;
+                    #(#from_index_branches)*
+                    unreachable!()
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,55 @@
+# Stage 2a: Struct Code Generation (`src/struct_gen.rs`)
+
+`struct_gen::impl_struct` drives both `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]` through the `StructStrategy` trait.
+
+---
+
+## Execution Stages
+
+1. **Normalize & Generics**: Build `ContainerFields` and `GenericsContext` via `strategy.generics_context(generics)`.
+2. **Unit Struct Fast-Path**: If `container.is_unit()`, delegate directly to `strategy.unit_struct_impl` (emits ZST `{}View`—and `{}Spec` for dynamic—with cardinality `1` and index `0`).
+3. **Per-Field Mapping**: Call `strategy.map_field(vis, field, i)` for each field to collect:
+   - `spec_field_def` (`None` for static, `<T as DynStrideIndex>::Spec` for dynamic)
+   - `view_field_def` (`BoundedView<T>` for static, `<T as DynStrideIndex>::View` for dynamic)
+   - `to_view_init` / `from_view_init`
+   - `decode_step` (emitted in **reverse** field order for mixed-radix decoding)
+   - `read_accessor` / `mut_accessor` / `spec_accessor`
+4. **Emit `Spec` (Dynamic Only)**: `strategy.spec_block` emits `struct {}Spec` plus **manual** `Copy`, `Clone`, `Debug`, `PartialEq`, `Eq`, and `Hash` impls.
+   - *Why manual impls instead of `#[derive(...)]`?* On generic structs `Foo<T>`, `#[derive(Copy, Eq, Hash)]` adds bounds on `T` itself rather than `<T as DynStrideIndex>::Spec`. Manual impls only depend on the `where` clause in `GenericsContext`.
+   - *Why `Copy + Eq + Hash`?* Dynamic structs can be nested inside dynamic enums, whose `*Spec` derives `Copy`, `Eq`, and `Hash`, and whose `*View` embeds `*Spec` by value.
+5. **Emit `View` + Boilerplate**: Emits `struct {}View` with the same named/tuple shape as the source struct, plus manual `Copy`, `Clone`, `Debug`, and `PartialEq` via `emit_view_boilerplate`.
+6. **Emit `StrideView` (Shared Mixed-Radix)**: Uses `generate_view_mixed_radix` (`codegen.rs`) for both static and dynamic structs:
+   - `index(&self)`: Horner fold `acc = acc.checked_mul(field.size()) + field.index()`
+   - `range(&self)`: `0..product(field.size())`
+   - `set_unchecked(&mut self, val)`: reverse pass over fields doing `field.set_unchecked(state % size); state /= size;`
+7. **Emit `StrideIndex` / `DynStrideIndex`**: `strategy.trait_impl` emits `cardinality` / `CARDINALITY`, `index` / `index_with` (via `generate_horner_fold`), `to_view*`, `from_view*`, and `from_index_unchecked*`.
+
+---
+
+## Static vs. Dynamic Summary
+
+| Aspect | `StaticStrategy` | `DynamicStrategy` |
+|---|---|---|
+| `Spec` type | None | `struct {}Spec` (+ `_marker` if generic) |
+| `View` field type | `BoundedView<FieldTy>` | `<FieldTy as DynStrideIndex>::View` |
+| Cardinality | `const CARDINALITY: usize` | `fn cardinality(spec: &Self::Spec) -> usize` |
+| `StrideView::set_unchecked` | In-place mixed-radix over fields | In-place mixed-radix over fields (each field view carries its own `size()`) |
+| `PhantomData` on `View` | Not needed (`BoundedView<T>` uses `T`) | Added when generic |
+
+---
+
+## Expanded Output Sketch
+
+For:
+```rust
+#[derive(DynStrideIndex)]
+pub struct DynPos {
+    pub x: DynBoundedI32,
+    pub y: DynBoundedI32,
+}
+```
+Generated items:
+- `pub struct DynPosSpec { pub x: <DynBoundedI32 as DynStrideIndex>::Spec, pub y: ... }` + `Copy`, `Clone`, `Debug`, `PartialEq`, `Eq`, `Hash`
+- `pub struct DynPosView { pub x: <DynBoundedI32 as DynStrideIndex>::View, pub y: ... }` + `Copy`, `Clone`, `Debug`, `PartialEq`
+- `impl StrideView for DynPosView` (mixed-radix `index`, `range`, `set_unchecked`)
+- `impl DynStrideIndex for DynPos`

@@ -1,0 +1,18 @@
+[package]
+name = "stride-index"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+stride-index-derive = { version = "0.1.0", path = "../stride-index-derive", optional = true }
+paste = "1.0"
+serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
+
+[dev-dependencies]
+approx = "0.5.1"
+rstest = "0.26.1"
+
+[features]
+default = ["derive"]
+derive = ["dep:stride-index-derive"]
+serde = ["dep:serde"]

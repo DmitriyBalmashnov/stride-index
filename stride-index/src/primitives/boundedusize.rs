@@ -1,0 +1,220 @@
+// stride-index/src/primitives/boundedusize.rs
+
+use crate::{DynStrideIndex, StrideView};
+use core::ops::{Deref, Range};
+
+#[inline(always)]
+pub(crate) const fn clamp_index(index: usize, cardinality: usize) -> usize {
+    if index >= cardinality {
+        cardinality.saturating_sub(1)
+    } else {
+        index
+    }
+}
+
+/// A zero-cost, type-safe wrapper over a compile-time bounded index in `0..CARDINALITY`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+#[repr(transparent)]
+pub struct BoundedUsize<const CARDINALITY: usize> {
+    index: usize,
+}
+
+impl<const CARDINALITY: usize> BoundedUsize<CARDINALITY> {
+    pub const SIZE: usize = CARDINALITY;
+
+    #[inline(always)]
+    pub const fn new(index: usize) -> Result<Self, crate::IndexOutOfBoundsError> {
+        if index >= CARDINALITY {
+            Err(crate::IndexOutOfBoundsError {
+                index,
+                cardinality: CARDINALITY,
+            })
+        } else {
+            Ok(Self { index })
+        }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn new_unchecked(index: usize) -> Self {
+        Self { index }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn new_clamped(index: usize) -> Self {
+        Self {
+            index: clamp_index(index, CARDINALITY),
+        }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(&self) -> usize {
+        self.index
+    }
+}
+
+impl<const CARDINALITY: usize> StrideView for BoundedUsize<CARDINALITY> {
+    #[inline(always)]
+    fn index(&self) -> usize {
+        self.index
+    }
+    #[inline(always)]
+    fn range(&self) -> Range<usize> {
+        0..CARDINALITY
+    }
+
+    #[inline(always)]
+    fn set_unchecked(&mut self, val: usize) {
+        self.index = val;
+    }
+
+    #[inline(always)]
+    fn set_clamped(&mut self, val: usize) {
+        self.index = clamp_index(val, CARDINALITY);
+    }
+}
+
+impl<const CARDINALITY: usize> Default for BoundedUsize<CARDINALITY> {
+    #[inline(always)]
+    fn default() -> Self {
+        Self { index: 0 }
+    }
+}
+
+impl<const CARDINALITY: usize> Deref for BoundedUsize<CARDINALITY> {
+    type Target = usize;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.index
+    }
+}
+
+impl<const CARDINALITY: usize> From<usize> for BoundedUsize<CARDINALITY> {
+    #[inline(always)]
+    fn from(val: usize) -> Self {
+        Self::new_clamped(val)
+    }
+}
+
+/// A zero-cost, runtime-bounded index wrapper designed for dynamic Views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DynBoundedUsize {
+    index: usize,
+    cardinality: usize,
+}
+
+impl DynBoundedUsize {
+    #[inline(always)]
+    pub const fn new(
+        index: usize,
+        cardinality: usize,
+    ) -> Result<Self, crate::IndexOutOfBoundsError> {
+        if index >= cardinality {
+            Err(crate::IndexOutOfBoundsError { index, cardinality })
+        } else {
+            Ok(Self { index, cardinality })
+        }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn new_unchecked(index: usize, cardinality: usize) -> Self {
+        Self { index, cardinality }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn new_clamped(index: usize, cardinality: usize) -> Self {
+        Self {
+            index: clamp_index(index, cardinality),
+            cardinality,
+        }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(&self) -> usize {
+        self.index
+    }
+}
+
+impl StrideView for DynBoundedUsize {
+    #[inline(always)]
+    fn index(&self) -> usize {
+        self.index
+    }
+    #[inline(always)]
+    fn range(&self) -> Range<usize> {
+        0..self.cardinality
+    }
+
+    #[inline(always)]
+    fn set_unchecked(&mut self, val: usize) {
+        self.index = val;
+    }
+
+    #[inline(always)]
+    fn set_clamped(&mut self, val: usize) {
+        self.index = clamp_index(val, self.cardinality);
+    }
+}
+
+impl Deref for DynBoundedUsize {
+    type Target = usize;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.index
+    }
+}
+
+impl DynStrideIndex for DynBoundedUsize {
+    /// The spec IS the cardinality — the leg's whole domain is
+    /// `0..cardinality`, so a bare `usize` carries every bound.
+    type Spec = usize;
+    type View = DynBoundedUsize;
+
+    #[inline(always)]
+    fn cardinality(spec: &Self::Spec) -> usize {
+        *spec
+    }
+
+    #[inline(always)]
+    fn index_with(&self, spec: &Self::Spec) -> usize {
+        clamp_index(self.index, Self::cardinality(spec))
+    }
+
+    #[inline(always)]
+    fn from_index_with(
+        idx: usize,
+        spec: &Self::Spec,
+    ) -> Result<Self, crate::IndexOutOfBoundsError> {
+        Self::new(idx, *spec)
+    }
+
+    #[inline(always)]
+    fn from_index_unchecked_with(idx: usize, spec: &Self::Spec) -> Self {
+        Self::new_unchecked(idx, *spec)
+    }
+
+    #[inline(always)]
+    fn from_index_clamped_with(idx: usize, spec: &Self::Spec) -> Self {
+        Self::new_clamped(idx, *spec)
+    }
+
+    #[inline(always)]
+    fn to_view_with(&self, spec: &Self::Spec) -> Self::View {
+        Self::new_clamped(self.index_with(spec), Self::cardinality(spec))
+    }
+
+    #[inline(always)]
+    fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self {
+        Self::new_clamped(view.index, *spec)
+    }
+}
