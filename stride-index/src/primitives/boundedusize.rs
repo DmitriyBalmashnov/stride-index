@@ -1,6 +1,6 @@
 // stride-index/src/primitives/boundedusize.rs
 
-use crate::{DynStrideIndex, StrideView};
+use crate::{DynStrideIndex, StrideIndex, StrideView};
 use core::ops::{Deref, Range};
 
 #[inline(always)]
@@ -54,6 +54,42 @@ impl<const CARDINALITY: usize> BoundedUsize<CARDINALITY> {
     #[inline(always)]
     pub const fn get(&self) -> usize {
         self.index
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+}
+
+impl<const CARDINALITY: usize> StrideIndex for BoundedUsize<CARDINALITY> {
+    type View = Self;
+    const CARDINALITY: usize = CARDINALITY;
+
+    #[inline(always)]
+    fn index(&self) -> usize {
+        self.index
+    }
+
+    #[inline(always)]
+    fn from_index_unchecked(index: usize) -> Self {
+        Self::new_unchecked(index)
+    }
+
+    #[inline(always)]
+    fn from_index_clamped(index: usize) -> Self {
+        Self::new_clamped(index)
+    }
+
+    #[inline(always)]
+    fn to_view(&self) -> Self::View {
+        *self
+    }
+
+    #[inline(always)]
+    fn from_view(view: Self::View) -> Self {
+        view
     }
 }
 

@@ -1,4 +1,7 @@
 #![no_std]
+#![doc = include_str!("../README.md")]
+
+extern crate self as stride_index;
 
 pub mod dynstride;
 pub mod primitives;
@@ -10,7 +13,9 @@ pub use stride::{StrideIndex, StrideView};
 #[doc(hidden)]
 pub use paste;
 
+/// Convenience alias for the [`StrideView`] associated with a static [`StrideIndex`] type.
 pub type ViewOf<T> = <T as StrideIndex>::View;
+/// Convenience alias for the [`StrideView`] associated with a dynamic [`DynStrideIndex`] type.
 pub type DynViewOf<T> = <T as DynStrideIndex>::View;
 
 #[cfg(feature = "derive")]
@@ -40,6 +45,7 @@ pub fn dyn_fits_u32<T: DynStrideIndex>(spec: &T::Spec) -> bool {
     (T::cardinality(spec) as u128) <= (u32::MAX as u128)
 }
 
+/// Error returned when an index or value falls outside a type's valid `[0, cardinality)` range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexOutOfBoundsError {
     pub index: usize,

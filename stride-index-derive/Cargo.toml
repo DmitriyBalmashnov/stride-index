@@ -1,7 +1,16 @@
 [package]
 name = "stride-index-derive"
-version = "0.1.0"
-edition = "2024"
+description = "Procedural derive macros for stride-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../stride-index/README.md"
+keywords = ["no-std", "indexing", "derive", "proc-macro", "bijection"]
+categories = ["data-structures", "no-std", "development-tools::procedural-macro-helpers"]
+exclude = ["docs/"]
 
 [lib]
 proc-macro = true

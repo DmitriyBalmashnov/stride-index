@@ -1,238 +1,215 @@
 # `stride-index`
 
-A compile-time safe, zero-cost, type-driven multidimensional index-mapping library for Rust.
+A `#![no_std]`, zero-cost, type-driven multidimensional index-mapping library for Rust.
 
-`stride-index` provides compile-time and runtime utilities to seamlessly flatten complex, nested multi-dimensional coordinates directly into a single, contiguous 1D memory offset.
+Formally, `stride-index` solves [mixed-radix indexing](https://en.wikipedia.org/wiki/Mixed_radix) using [Horner's method](https://en.wikipedia.org/wiki/Horner%27s_method) for incremental evaluation.
 
-Formally the problem that `stride-index` solves is [Mixed-Radix indexing](https://en.wikipedia.org/wiki/Mixed_radix) using [Horner's method](https://en.wikipedia.org/wiki/Horner%27s_method) for incremental evaluation.
+Informally, `stride-index` keeps track of the indices and multiplication ordering of constructs like:
 
+```rust,ignore
+let (max_idx, max_value) = data
+    .iter()
+    .enumerate()
+    .max_by(|(_, a), (_, b)| a.total_cmp(b))
+    .unwrap();
 
----
+// Without stride-index:
+let (x, y, z) = some_coord();
+let value = data[x * HEIGHT * DEPTH + y * DEPTH + z];
+let max_coords = (
+    max_idx / (HEIGHT * DEPTH), // x
+    (max_idx / DEPTH) % HEIGHT, // y
+    max_idx % DEPTH,            // z
+);
 
-## The Core Use Case
-
-In games (voxel grids), graphics (texture framebuffers), and machine learning (state-action tables in reinforcement learning), data is logically represented as multi-dimensional coordinates. However, to maximize cache locality, minimize memory fragmentation, or execute computations on a GPU, this data must be stored in a **flat, contiguous 1D buffer** (such as a standard slice, `Vec`, or stack array).
-
-Calculating these flat offsets manually (e.g., `idx = y * width * depth + z * width + x`) introduces significant developmental challenges:
-1.  **High Error Rate:** It is notoriously easy to introduce off-by-one errors or mix up dimension stride multipliers, leading to silent memory-corruption bugs or logical indexing drift.
-2.  **Rigidity:** Adding a new dimension or changing a boundary requires manually rewriting and verifying every indexing calculation across your entire codebase.
-3.  **Encapsulation Loss:** It forces high-level game or simulation loops to deal directly with raw, low-level memory stride arithmetic.
-
-`stride-index` solves this by automating multidimensional stride arithmetic, giving you compile-time/runtime validated bidirectional index-mapping under a clean, type-driven API.
-
----
-
-## `stride-index` vs. Alternatives
-
-When looking to map custom Rust types to flat array offsets, there are several standard libraries available. Understanding their design trade-offs helps you choose the correct tool for your project:
-
-## `stride-index` vs. Alternatives
-
-If you need to map Rust types to flat array indices, here is how to choose the right crate for your exact use case:
-
-### Choose `ordinal-map` if:
-*   Your indices map over the full range of standard Rust primitive types (e.g., `u8` mapping `0..255`, `i8` mapping `-128..127`).
-*   Your structs are completely flat (no nested structures or multi-dimensional strides).
-
-### Choose `enum-ordinalize` if:
-*   Your indices map over a standard, flat enum type.
-*   Your enums are strictly composed of **unit variants only** (no nested payloads or fields inside the variants).
-
-### Choose `stride-index` if:
-*   Your coordinate space is **multi-dimensional and compositional** (e.g., a 3D coordinate struct, or a nested state-action enum containing multiple variables).
-*   Your structs or enums contain **nested structures or payload-carrying variants** (e.g., `enum Action { Move(BoundedI32), Rotate(BoundedI32) }`).
-*   You need the compiler to automatically calculate and fold the combined multidimensional strides into a single, optimized 1D memory offset.
-
-### 1. `enum-map` / `ordinal-map` / `enum-ordinalize`
-*   **The Paradigm:** These libraries map standard, flat, sequential Rust types—primarily **unit enums**—to a single sequential integer index from `0..N`.
-*   **When to choose them:** Choose these crates if your coordinate space is represented by a **single, flat, discrete domain** (such as an enum representing a list of error categories or a collection of simple status keys).
-*   **Why they fail on multi-dimensional structures:** They cannot handle **nested, heterogeneous, or multi-dimensional coordinate spaces**. If you have a struct with multiple fields, or an enum where variants carry nested payloads (e.g., `enum Action { Move(BoundedI32), Rotate(BoundedI32) }`), these libraries cannot cleanly calculate or fold their multi-dimensional stride offsets together.
-
-### 2. `stride-index`
-*   **The Paradigm:** Specifically designed for **nested, composite, and multi-dimensional coordinate spaces**. It uses Horner's method to automatically calculate and fold the strides of highly nested, heterogeneous types (structs, tuple structs, and enums with payloads).
-*   **When to choose it:** Choose `stride-index` if your coordinate space is composed of multiple factors (such as a 3D grid with `x`, `y`, `z` fields, or a discretized ML state with continuous floats and bounded integers) and you need to map their combined, multi-dimensional state space to a single contiguous 1D buffer.
-
----
-
-## Main Traits & Implementation Targets
-
-Depending on your hardware constraints and configuration pipeline, you can target two different traits:
-
-### 1. `StrideIndex`
-Target this trait when your coordinate dimensions (cardinality) are fully known at compile-time. This is the standard, static path.
-
-```rust
-pub trait StrideIndex {
-    const CARDINALITY: usize;
-
-    fn index(&self) -> usize;
-    fn from_index(index: usize) -> Self;
-}
-```
-
-### 2. `DynStrideIndex`
-Target this trait when your coordinate bounds are dynamic and only known at runtime (e.g., loaded from a configuration file or passed via a Python FFI/PyO3 binding).
-
-```rust
-pub trait DynStrideIndex {
-    type Spec;
-    fn cardinality(spec: &Self::Spec) -> usize;
-    fn index(&self, spec: &Self::Spec) -> usize;
-    fn from_index(idx: usize, spec: &Self::Spec) -> Self;
-}
-```
-
-note: There is a blanket implementation generalizing `StrideIndex` to `DynStrideIndex<Spec=()>`. As such down-stream container implementations can target `DynStrideIndex` to support both.
-
----
-
-## Primitives Available
-
-The crate provides several ready-to-use primitive wrappers that implement the indexing traits:
-
-*   `BoundedI32<MIN, MAX>`: A compile-time bounded integer. Clamps on conversion.
-*   `BinnedF64<B: FloatBounds, BINS>`: A linearly-binned float with compile-time bounds. Uses binary search for numerical stability at boundaries.
-*   `DynBoundedI32` & `DynBoundedI32Spec`: A runtime-bounded integer configured dynamically via its companion specification struct.
-
----
-
-## Examples
-
-### 1. 3D Voxel Grid (Graphics & Games)
-
-In voxel engines, coordinates are traditionally flattened manually. Using `stride-index`, you can declare your coordinate space as a type and allocate contiguous, multi-dimensional chunk data entirely on the stack with zero runtime bounds-checking overhead:
-
-```rust
-use stride_index::{StrideIndex, BoundedI32};
-
-// Define a 3D coordinate representing a 16x256x16 voxel chunk
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, StrideIndex)]
-pub struct VoxelCoord {
-    pub x: BoundedI32<0, 15>,   // Width (16 blocks)
-    pub y: BoundedI32<0, 255>,  // Height (256 blocks)
-    pub z: BoundedI32<0, 15>,   // Depth (16 blocks)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlockType {
-    Air,
-    Stone,
-    Dirt,
-}
-
-fn main() {
-    // Allocate the entire chunk contiguous memory directly on the stack!
-    // VoxelCoord::CARDINALITY evaluates to exactly 65,536 (16 * 256 * 16) at compile time.
-    let mut chunk_data = [BlockType::Air; VoxelCoord::CARDINALITY];
-
-    let coord = VoxelCoord {
-        x: 8.into(),
-        y: 128.into(),
-        z: 8.into(),
-    };
-
-    // Safely write to the chunk using type-safe indexing
-    let flat_idx = coord.index();
-    chunk_data[flat_idx] = BlockType::Stone;
-
-    // Retrieve the block with zero manual index math or allocation overhead
-    assert_eq!(chunk_data[coord.index()], BlockType::Stone);
-}
-```
-
-### 2. Reinforcement Learning (Discretized Continuous State)
-
-For continuous systems (like CartPole or robotics control), continuous variables can be safely binned into discrete compile-time intervals:
-
-```rust
-use stride_index::{binned_f64, StrideIndex, BoundedI32};
-
-// Declare a binned float representation with compile-time f64 bounds
-binned_f64!(CartPolePos, -2.4, 2.4, 10);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, StrideIndex)]
-pub struct CartPoleState {
-    pub x: CartPolePos,
-    pub step: BoundedI32<0, 4>,
-}
-
-fn main() {
-    let state = CartPoleState {
-        x: CartPolePos::from(1.2),
-        step: 2.into(),
-    };
-
-    // Calculate flat index offset
-    let flat_idx = state.index();
-    
-    // Decode index back to type-safe representation
-    let decoded_state = CartPoleState::from_index(flat_idx);
-    assert_eq!(state, decoded_state);
-}
-```
-
-### 3. Dynamic (Runtime-Sized) Indexing
-
-If coordinate sizes and bounds are only known at runtime (e.g., parsed from a configuration file), use the dynamic mapping pipeline:
-
-```rust
-use stride_index::{DynStrideIndex, DynBoundedI32, DynBoundedI32Spec};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, DynStrideIndex)]
-struct DynamicGrid {
-    pub x: DynBoundedI32,
-    pub y: DynBoundedI32,
-}
-
-fn main() {
-    // Generate the specification dynamically (DynamicGridSpec is generated automatically)
-    let spec = DynamicGridSpec {
-        x: DynBoundedI32Spec { min: -5, max: 5 },
-        y: DynBoundedI32Spec { min: 0, max: 10 },
-    };
-
-    let coordinate = DynamicGrid {
-        x: DynBoundedI32(2),
-        y: DynBoundedI32(5),
-    };
-
-    let flat_idx = coordinate.index(&spec);
-    let decoded = DynamicGrid::from_index(flat_idx, &spec);
-    assert_eq!(coordinate, decoded);
-}
+// With stride-index:
+let coord = some_coord();
+let value = data[coord.index()];
+let max_coords = Coord::from_index(max_idx)?;
+// (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)?` when bounds are only known at runtime)
 ```
 
 ---
 
-## Memory Layout & Cache Locality
+## When to Use `stride-index`
 
-`stride-index` generates a **Row-Major (C-contiguous)** logical memory layout. The **last defined field** in your struct is the fastest-varying dimension (stride of 1), while the **first defined field** is the slowest-varying dimension.
+- **Use `stride-index`** when you store structured coordinates in a **flat 1D buffer** (slice, `Vec`, or stack array) and your space is **multi-dimensional or compositional** — nested structs, discretized continuous floats, runtime-bounded dimensions, or **enums whose variants carry payloads**.
+- **Choose `enum-map` / `enum-ordinalize` / `ordinal-map`** if your domain is a single flat enum (unit variants only) or a single primitive range.
 
-### Optimization Best Practice
-To maximize CPU cache-line efficiency (L1/L2 cache hits) during nested iterations, always structure your innermost loops to iterate over the **last defined field** of your coordinate struct:
+---
+
+## Quick Start
+
+### 1. Add `stride-index`
+
+```sh
+cargo add stride-index
+```
+
+This enables the `derive` feature by default (for `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]`). Pass `--features serde` if you want `Serialize`/`Deserialize` on the built-in primitive types:
+
+```sh
+cargo add stride-index --features serde
+```
+
+### 2. Start with bounded primitives
+
+Every indexed type bottoms out in bounded leaf primitives whose cardinality is known. `stride-index` ships with the common ones out of the box:
+
+**`BoundedI32<MIN, MAX>`** — an inclusive compile-time bounded signed integer (`CARDINALITY = MAX - MIN + 1`):
 
 ```rust
-// Optimal: Innermost loop matches the fastest-varying (last) field
-for x in 0..16 {
-    for y in 0..256 {
-        for z in 0..16 {
-            let coord = VoxelCoord { x: x.into(), y: y.into(), z: z.into() };
-            let voxel = chunk[coord.index()]; // Sequential, cache-friendly memory access!
-        }
-    }
+use stride_index::{StrideIndex, primitives::BoundedI32};
+
+let delta = BoundedI32::<-1, 1>::from(0);
+assert_eq!(BoundedI32::<-1, 1>::CARDINALITY, 3);
+assert_eq!(delta.index(), 1); // -1 -> 0, 0 -> 1, 1 -> 2
+```
+
+**`BoundedUsize<N>`** — a zero-cost `#[repr(transparent)]` index in `0..N`:
+
+```rust
+use stride_index::{StrideIndex, BoundedUsize};
+
+let slot = BoundedUsize::<4>::new(2).unwrap();
+assert_eq!(BoundedUsize::<4>::CARDINALITY, 4);
+assert_eq!(slot.index(), 2);
+```
+
+**`BinnedF32` / `BinnedF64`** — continuous floats uniformly discretized into compile-time bins via `binned_f32!` / `binned_f64!`:
+
+```rust
+use stride_index::{StrideIndex, binned_f32};
+
+binned_f32!(Health, 0.0, 100.0, 5); // 5 equal bins over [0.0, 100.0]
+let hp = Health::from(85.0);
+assert_eq!(Health::CARDINALITY, 5);
+assert_eq!(hp.index(), 4);
+```
+
+See the full [Built-In Primitives guide](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/primitives.md) for runtime-bounded primitives (`DynBoundedI32`, `DynBoundedUsize`) and [how to implement your own custom primitives](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/custom_primitives.md).
+
+### 3. Compose structs and enums
+
+Derive `StrideIndex` on structs and enums built from those primitives — unit enums, nested structs, and enums with tuple or named payloads all compose automatically:
+
+```rust
+use stride_index::{StrideIndex, BoundedUsize, binned_f32, primitives::BoundedI32};
+
+binned_f32!(Health, 0.0, 100.0, 5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+pub enum Facing { North, East, South, West }
+
+#[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
+pub struct State {
+    pub x: BoundedI32<0, 9>,
+    pub y: BoundedI32<0, 9>,
+    pub facing: Facing,
+    pub hp: Health,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+pub enum Action {
+    Wait,
+    Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> },
+    Cast(BoundedUsize<4>),
+}
+
+assert_eq!(State::CARDINALITY, 10 * 10 * 4 * 5); // 2,000
+assert_eq!(Action::CARDINALITY, 1 + 9 + 4);      // 14
+```
+
+### 4. Wrap in generic containers
+
+`#[derive(StrideIndex)]` also works on generic structs and enums, so you can build reusable wrappers like a `(State, Action)` pair:
+
+```rust
+use stride_index::StrideIndex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+pub struct StateAction<S: StrideIndex, A: StrideIndex> {
+    pub state: S,
+    pub action: A,
+}
+```
+
+### 5. Put it all together
+
+Now allocate a single flat table for the entire `State × Action` space, index directly with `.index()`, and sweep all actions for a fixed state in-place through the generated view's `range()` and `set_unchecked()`:
+
+```rust
+# use stride_index::{StrideIndex, StrideView, BoundedUsize, binned_f32, primitives::BoundedI32};
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+# pub struct StateAction<S: StrideIndex, A: StrideIndex> { pub state: S, pub action: A }
+# binned_f32!(Health, 0.0, 100.0, 5);
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+# pub enum Facing { North, East, South, West }
+# #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)]
+# pub struct State { pub x: BoundedI32<0, 9>, pub y: BoundedI32<0, 9>, pub facing: Facing, pub hp: Health }
+# #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+# pub enum Action { Wait, Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> }, Cast(BoundedUsize<4>) }
+
+type QKey = StateAction<State, Action>;
+assert_eq!(QKey::CARDINALITY, 28_000);
+
+let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
+
+let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
+let target = Action::Cast(BoundedUsize::new(2).unwrap());
+q_table[QKey { state, action: target }.index()] = 1.0;
+
+// Fix `state` and sweep all 14 actions in-place via the subview:
+let mut view = QKey { state, action: Action::Wait }.to_view();
+let best_action = view.action.range()
+    .map(|a| {
+        view.action.set_unchecked(a);
+        (a, q_table[view.index()])
+    })
+    .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
+    .map(|(a, _)| Action::from_index_unchecked(a))
+    .unwrap();
+
+assert_eq!(best_action, target);
 ```
 
 ---
 
-## Roadmap & Planned Extensions
+## Generated Identifiers
 
-*   **`index_checked` / `index_unchecked` / `from_index_unchecked`:** Safely validate coordinates on raw inputs, or bypass bounds checking completely inside performance-critical inner loops.
-*   **`StrideSlice<'a, T>` / `StrideSliceMut<'a, T>`:** A non-contiguous, strided slice abstraction. This will allow developers to extract zero-copy, multi-dimensional sub-slices (like a single 1D vertical column out of a 3D voxel chunk) and iterate over them natively.
+> **Namespace note:** The derive and helper macros emit companion types into the **same module** and with the **same visibility** as the annotated type `Foo`:
+> - `#[derive(StrideIndex)]` generates **`FooView`**.
+> - `#[derive(DynStrideIndex)]` generates **`FooView`**, **`FooSpec`**, and — for enums — **`Foo<Variant>Spec`** for each non-unit variant (referenced as `<variant>_spec` fields on `FooSpec`).
+> - `binned_f32!(Name, ...)` / `binned_f64!(Name, ...)` generate **`Name`** and **`NameBounds`**.
+
+---
+
+## Guides & Examples
+
+Detailed guides are in [`docs/`](https://github.com/DmitriyBalmashnov/stride-index/tree/main/stride-index/docs) (and embedded directly into the corresponding module docs on docs.rs):
+
+- **Static indexing, views, row-major layout & subviews**: module `stride` / [`docs/stride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/stride.md)
+- **Runtime-bounded indexing & blanket impl**: module `dynstride` / [`docs/dynstride.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/dynstride.md)
+- **Built-in primitives**: module `primitives` / [`docs/primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/primitives.md)
+- **Implementing custom primitives**: [`docs/custom_primitives.md`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/docs/custom_primitives.md)
+
+Runnable examples (`cargo run --example <name>`):
+- [`state_action`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/state_action.rs) — generic `StateAction<S, A>` + nested `State` + payload `Action` enum
+- [`voxel_grid`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/voxel_grid.rs) — 3D voxel chunk + interior subview slice via `range()` and `set_unchecked`
+- [`cartpole`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/cartpole.rs) — discretized continuous RL state with `binned_f64!`
+- [`dynamic_grid`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/dynamic_grid.rs) — runtime-sized bounds with `DynStrideIndex`
+
+---
+
+## Features & Portability
+
+- **`#![no_std]`**: Enabled unconditionally with zero heap allocations.
+- **`derive`** *(default)*: Re-exports `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]` from `stride-index-derive`.
+- **`serde`** *(optional)*: Enables `no_std`-compatible `Serialize`/`Deserialize` on built-in primitives and specs.
+- **32-bit / `wasm32` safety helpers**: Use `assert_fits_u32::<T>()`, `fits_u32::<T>()`, and `dyn_fits_u32::<T>(&spec)` on 64-bit dev machines to guarantee a state space won't overflow `usize` on 32-bit targets.
 
 ---
 
 ## License
 
-This project is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
-```
+Licensed under either of [MIT](https://github.com/DmitriyBalmashnov/stride-index/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/DmitriyBalmashnov/stride-index/blob/main/LICENSE-APACHE), at your option.

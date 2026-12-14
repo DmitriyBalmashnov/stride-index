@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Test, no_std & Docs (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [stable, "1.85"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit, integration, and doc tests
+        run: cargo test --workspace --all-features
+
+      - name: Compile and run examples
+        run: |
+          cargo test --workspace --examples --all-features
+          cargo run -p stride-index --example state_action
+          cargo run -p stride-index --example voxel_grid
+          cargo run -p stride-index --example cartpole
+          cargo run -p stride-index --example dynamic_grid
+
+      - name: Check no_std (no-default-features + serde)
+        run: cargo check -p stride-index --no-default-features --features serde
+
+      - name: Build docs with warnings denied
+        if: matrix.toolchain == 'stable'
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --all-features

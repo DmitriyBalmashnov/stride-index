@@ -1,6 +1,10 @@
+#![doc = include_str!("../docs/stride.md")]
+
 use core::ops::Range;
 
-/// StrideIndex is used to infer compiletime information about sizes of state/action spaces.
+/// A compile-time bijection between a structured Rust type and a contiguous `0..CARDINALITY` index range.
+///
+/// Typically derived via `#[derive(StrideIndex)]` (requires the `derive` feature, enabled by default).
 #[diagnostic::on_unimplemented(
     message = "the trait bound `{Self}: StrideIndex` is not satisfied",
     label = "the trait `StrideIndex` is not implemented for `{Self}`",
@@ -43,6 +47,10 @@ pub trait StrideIndex: Sized + 'static {
     fn from_view(view: Self::View) -> Self;
 }
 
+/// A lightweight, copyable view over an indexed value's flat `usize` coordinate space.
+///
+/// Enables in-place coordinate updates, O(1) range queries, and zero-allocation iteration
+/// over all valid flat indices via [`StrideView::iter`].
 pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync + 'static {
     // --- Required Methods (Must be implemented per type) ---
 

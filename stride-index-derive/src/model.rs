@@ -5,7 +5,7 @@ use syn::{Fields, Generics, Ident, Index, Type, Visibility};
 
 pub fn stride_index_crate() -> TokenStream {
     match crate_name("stride-index") {
-        Ok(FoundCrate::Itself) => quote!(crate),
+        Ok(FoundCrate::Itself) => quote!(::stride_index),
         Ok(FoundCrate::Name(name)) => {
             let ident = format_ident!("{}", name);
             quote!(::#ident)

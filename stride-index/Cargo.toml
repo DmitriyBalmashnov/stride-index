@@ -1,7 +1,15 @@
 [package]
 name = "stride-index"
-version = "0.1.0"
-edition = "2024"
+description = "Zero-cost, type-driven mixed-radix multidimensional indexing for Rust structs and enums"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["no-std", "indexing", "derive", "multidimensional", "bijection"]
+categories = ["data-structures", "no-std", "algorithms"]
 
 [dependencies]
 stride-index-derive = { version = "0.1.0", path = "../stride-index-derive", optional = true }
@@ -16,3 +24,6 @@ rstest = "0.26.1"
 default = ["derive"]
 derive = ["dep:stride-index-derive"]
 serde = ["dep:serde"]
+
+[package.metadata.docs.rs]
+all-features = true

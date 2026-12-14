@@ -1,3 +1,8 @@
+//! Procedural derive macros for [`stride-index`](https://crates.io/crates/stride-index).
+//!
+//! Prefer depending on `stride-index` directly (which re-exports `#[derive(StrideIndex)]`
+//! and `#[derive(DynStrideIndex)]` behind its default `derive` feature).
+
 use proc_macro::TokenStream;
 use syn::{Data, DeriveInput, parse_macro_input};
 
@@ -9,6 +14,11 @@ mod struct_gen;
 
 use strategy::{DynamicStrategy, StaticStrategy};
 
+/// Derives `StrideIndex` and generates a companion `<Type>View` implementing `StrideView`
+/// in the same module with the same visibility.
+///
+/// Supports named structs, tuple structs, unit structs, and enums (unit, tuple, and struct variants).
+/// Unions are not supported.
 #[proc_macro_derive(StrideIndex)]
 pub fn derive_static_stride_index(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -31,6 +41,13 @@ pub fn derive_static_stride_index(input: TokenStream) -> TokenStream {
     }
 }
 
+/// Derives `DynStrideIndex` and generates companion types in the same module with the same visibility:
+/// `<Type>View` (implementing `StrideView`), `<Type>Spec`, and — for enums — `<Type><Variant>Spec`
+/// for each non-unit variant.
+///
+/// Supports named structs, tuple structs, unit structs, and enums whose fields implement
+/// `DynStrideIndex` (including any static `StrideIndex` type via the blanket implementation).
+/// Unions are not supported.
 #[proc_macro_derive(DynStrideIndex)]
 pub fn derive_dynamic_stride_index(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

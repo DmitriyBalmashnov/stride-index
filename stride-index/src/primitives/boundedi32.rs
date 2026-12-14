@@ -282,12 +282,13 @@ impl<const MIN: i32, const MAX: i32> StrideIndex for BoundedI32<MIN, MAX> {
     }
 }
 
-// Dynamic Variant
+/// A runtime-bounded `i32` indexed relative to a [`DynBoundedI32Spec`] (`min..=max`).
 #[derive(Clone, Copy, Debug, PartialEq, Hash, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DynBoundedI32(pub i32);
 
+/// Runtime inclusive bounds (`min..=max`) specifying the valid domain of a [`DynBoundedI32`].
 #[derive(Clone, Copy, Debug, PartialEq, Hash, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DynBoundedI32Spec {

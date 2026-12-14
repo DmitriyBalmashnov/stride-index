@@ -1,5 +1,12 @@
+#![doc = include_str!("../docs/dynstride.md")]
+
 use crate::stride::{StrideIndex, StrideView};
 
+/// A runtime-parameterized bijection between a structured Rust type and a contiguous
+/// `0..Self::cardinality(spec)` index range.
+///
+/// Every static [`StrideIndex`] type automatically implements `DynStrideIndex` with `Spec = ()`,
+/// allowing static and dynamic fields to compose freely inside `#[derive(DynStrideIndex)]` types.
 pub trait DynStrideIndex: Sized + 'static {
     type Spec: Copy + core::fmt::Debug + PartialEq + Eq + core::hash::Hash + Send + Sync + 'static;
     type View: StrideView;

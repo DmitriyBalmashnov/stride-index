@@ -3,11 +3,13 @@
 use crate::{BoundedView, StrideIndex};
 use core::marker::PhantomData;
 
+/// Compile-time inclusive bounds (`MIN..=MAX`) for a [`BinnedFloat`] domain.
 pub trait FloatBounds<T> {
     const MIN: T;
     const MAX: T;
 }
 
+/// Floating-point scalar supported by [`BinnedFloat`] (`f32` and `f64`).
 pub trait BinnedFloatScalar<B: FloatBounds<Self>, const BINS: usize>:
     Copy + PartialOrd + PartialEq + 'static
 {
@@ -63,6 +65,9 @@ impl<B: FloatBounds<f64>, const BINS: usize> BinnedFloatScalar<B, BINS> for f64 
     }
 }
 
+/// A continuous floating-point value uniformly discretized into `BINS` static buckets over `B::MIN..=B::MAX`.
+///
+/// Construct type aliases concisely with [`binned_f32!`](crate::binned_f32) or [`binned_f64!`](crate::binned_f64).
 #[derive(Debug, PartialEq, Copy, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -81,7 +86,9 @@ where
     _marker: PhantomData<B>,
 }
 
+/// Shorthand for a uniformly binned `f32`.
 pub type BinnedF32<B, const BINS: usize> = BinnedFloat<f32, B, BINS>;
+/// Shorthand for a uniformly binned `f64`.
 pub type BinnedF64<B, const BINS: usize> = BinnedFloat<f64, B, BINS>;
 
 impl<T, B, const BINS: usize> BinnedFloat<T, B, BINS>
@@ -155,6 +162,14 @@ where
     }
 }
 
+/// Defines a `BinnedF64` type alias and its companion `FloatBounds<f64>` marker struct.
+///
+/// ```rust
+/// use stride_index::{StrideIndex, binned_f64};
+///
+/// binned_f64!(Angle, -3.14, 3.14, 16);
+/// assert_eq!(Angle::CARDINALITY, 16);
+/// ```
 #[macro_export]
 macro_rules! binned_f64 {
     ($alias_name:ident, $min:expr, $max:expr, $bins:expr) => {
@@ -175,6 +190,14 @@ macro_rules! binned_f64 {
     };
 }
 
+/// Defines a `BinnedF32` type alias and its companion `FloatBounds<f32>` marker struct.
+///
+/// ```rust
+/// use stride_index::{StrideIndex, binned_f32};
+///
+/// binned_f32!(Velocity, -5.0, 5.0, 10);
+/// assert_eq!(Velocity::CARDINALITY, 10);
+/// ```
 #[macro_export]
 macro_rules! binned_f32 {
     ($alias_name:ident, $min:expr, $max:expr, $bins:expr) => {
