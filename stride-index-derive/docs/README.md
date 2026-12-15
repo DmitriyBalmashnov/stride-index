@@ -18,7 +18,7 @@ Stage 1: Modeling & Generics (model.rs)
           │
           ▼
 Stage 2: Strategy Expansion (strategy/{mod,static_impl,dynamic_impl}.rs)
-   • StaticStrategy  ─► compile-time CARDINALITY, BoundedView<T>, no Spec
+   • StaticStrategy  ─► compile-time CARDINALITY, FlatView<T>, no Spec
    • DynamicStrategy ─► runtime Spec structs, <T as DynStrideIndex>::View
           │
           ▼
@@ -30,8 +30,8 @@ Stage 3: Math & Trait Helpers (codegen.rs)
           │
           ▼
 Stage 4: Token Emission (struct_gen.rs / enum_gen.rs)
-   • Spec type (dynamic only)
-   • View type + boilerplate + StrideView impl
+   • Spec type (dynamic only; derives Serialize/Deserialize when `serde` is enabled)
+   • View type + boilerplate + StrideView (+ TrailingView for structs) impl
    • StrideIndex or DynStrideIndex impl
 ```
 

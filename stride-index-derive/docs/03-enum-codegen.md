@@ -15,6 +15,7 @@
 4. **Emit `Spec` (Dynamic Only)**: `strategy.spec_block` emits:
    - Per-named-variant sub-spec structs: `struct {Enum}{Variant}Spec { pub field: <T as DynStrideIndex>::Spec, ... }`
    - Top-level enum spec struct: `struct {Enum}Spec { pub <variant>_spec: ..., ... }` (unit variants have cardinality `1` and need no spec field; single-field tuple variants flatten directly to `<T as DynStrideIndex>::Spec`; multi-field tuple variants use a tuple of specs).
+   - When the `serde` feature is enabled, both `{Enum}{Variant}Spec` and `{Enum}Spec` derive `Serialize`/`Deserialize` via `stride_index::__serde`.
 5. **Emit `View` + Boilerplate**: Emits `pub enum {Enum}View` plus manual `Copy`, `Clone`, `Debug`, and `PartialEq` via `emit_view_boilerplate`.
 6. **Emit `StrideView`**: `strategy.view_stride_impl`.
 7. **Emit `StrideIndex` / `DynStrideIndex`**: `strategy.trait_impl`.
@@ -24,7 +25,7 @@
 ## How `View` Differs Between Static and Dynamic Enums
 
 ### Static Enums (`StaticStrategy`)
-- `pub enum ActionView` mirrors `Action` 1:1 with `BoundedView<FieldTy>` fields and **no hidden fields**.
+- `pub enum ActionView` mirrors `Action` 1:1 with `FlatView<FieldTy>` fields and **no hidden fields**.
 - `index(&self)` matches the variant and adds the compile-time offset + `generate_static_view_horner_fold`.
 - `range(&self)` returns `0..#total_cardinality`.
 - `set(&mut self, val)`:

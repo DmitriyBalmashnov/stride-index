@@ -84,3 +84,5 @@ impl DynStrideIndex for TileId {
 ```
 
 `TileId` can now be embedded directly in any `#[derive(DynStrideIndex)]` struct or enum alongside other static or dynamic fields, and its `FlatView<TileId>` retains `TileSetSpec` so `view.item()` and `view.set_item(&tile)` work without threading `&spec`.
+
+> **Note (`serde` feature):** When `stride-index`'s `serde` feature is enabled, `#[derive(DynStrideIndex)]` automatically derives `Serialize` and `Deserialize` on generated `*Spec` types. If your custom `DynStrideIndex` type is embedded inside a derived dynamic struct or enum, derive `Serialize` and `Deserialize` on your custom `Spec` as well (e.g. `#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]`).
