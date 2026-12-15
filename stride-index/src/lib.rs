@@ -25,8 +25,8 @@
 //! // With stride-index:
 //! let coord = some_coord();
 //! let value = data[coord.index()];
-//! let max_coords = Coord::from_index(max_idx)?;
-//! // (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)?` when bounds are only known at runtime)
+//! let max_coords = Coord::from_index(max_idx);
+//! // (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)` when bounds are only known at runtime)
 //! ```
 //!
 //! ## Quick Start
@@ -51,7 +51,7 @@
 //! ```rust
 //! use stride_index::{StrideIndex, BoundedUsize};
 //!
-//! let slot = BoundedUsize::<4>::new(2).unwrap();
+//! let slot = BoundedUsize::<4>::new(2);
 //! assert_eq!(BoundedUsize::<4>::CARDINALITY, 4);
 //! assert_eq!(slot.index(), 2);
 //! ```
@@ -118,15 +118,15 @@
 //! }
 //! ```
 //!
-//! ### 4. Inspect and mutate fields with generated `*View` types
+//! ### 4. Inspect and mutate fields with generated `*View` cursors
 //!
 //! Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as
-//! [`ViewOf<T>`]) in the same module, implementing [`StrideView`]. For structs, it mirrors every
-//! field with that field's own view, letting you inspect or sweep individual dimensions in-place
-//! without reconstructing the whole value:
+//! [`ViewOf<T>`]) in the same module, implementing [`StrideView`]. Each view is a self-contained
+//! cursor supporting both index-space (`set`, `index`, `range`) and domain-space (`set_item`, `item`)
+//! operations on individual fields or the whole container:
 //!
 //! ```rust
-//! # use stride_index::{StrideIndex, StrideView, binned_f32, primitives::BoundedI32};
+//! # use stride_index::{StaticView, StrideIndex, StrideView, ViewOf, binned_f32, primitives::BoundedI32};
 //! # binned_f32!(Health, 0.0, 100.0, 5);
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 //! # pub enum Facing { North, East, South, West }
@@ -135,26 +135,24 @@
 //! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
 //!
 //! // `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
-//! let mut view: StateView = state.to_view();
+//! let mut view: StateView = ViewOf::<State>::from_static(&state);
 //! assert_eq!(view.x.range(), 0..10);
 //!
-//! // Mutate a field by its `0..CARDINALITY` index (not its domain value),
-//! // or from a typed domain value via `.index()`:
-//! view.x.set(5).unwrap();
-//! view.facing.set_unchecked(Facing::East.index());
-//! assert_eq!(State::from_view(view).x, BoundedI32::from(5));
-//! assert_eq!(State::from_view(view).facing, Facing::East);
-//! assert_eq!(view.index(), State::from_view(view).index());
+//! // Mutate a field by flat index (`set`) or directly by domain value (`set_item`):
+//! view.x.set(5);
+//! view.facing.set_item(&Facing::East);
+//! assert_eq!(view.x.item(), BoundedI32::from(5));
+//! assert_eq!(view.facing.item(), Facing::East);
+//! assert_eq!(view.index(), view.item().index());
 //! ```
 //!
 //! ### 5. Put it all together
 //!
-//! Allocate a single flat table for the entire `State × Action` space, index directly with
-//! [`StrideIndex::index`], and sweep all actions for a fixed state in-place through the generated
-//! [`StrideView`]'s [`StrideView::range`] and [`StrideView::set_unchecked`]:
+//! Allocate a single flat table for the entire `State × Action` space, position a cursor at `state`,
+//! and slice all 14 contiguous action Q-values directly via [`TrailingView::trailing_range`]:
 //!
 //! ```rust
-//! # use stride_index::{StrideIndex, StrideView, BoundedUsize, binned_f32, primitives::BoundedI32};
+//! # use stride_index::{StaticView, StrideIndex, StrideView, TrailingView, ViewOf, BoundedUsize, binned_f32, primitives::BoundedI32};
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 //! # pub struct StateAction<S: StrideIndex, A: StrideIndex> { pub state: S, pub action: A }
 //! # binned_f32!(Health, 0.0, 100.0, 5);
@@ -170,18 +168,18 @@
 //! let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
 //!
 //! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
-//! let target = Action::Cast(BoundedUsize::new(2).unwrap());
+//! let target = Action::Cast(BoundedUsize::new(2));
 //! q_table[QKey { state, action: target }.index()] = 1.0;
 //!
-//! // Fix `state` and sweep all 14 actions in-place via the generated `StateActionView`:
-//! let mut view: StateActionView<State, Action> = QKey { state, action: Action::Wait }.to_view();
-//! let best_action = view.action.range()
-//!     .map(|a| {
-//!         view.action.set_unchecked(a);
-//!         (a, q_table[view.index()])
-//!     })
+//! // Position a cursor at `state` and slice all 14 contiguous actions directly:
+//! let mut view = ViewOf::<QKey>::static_head().unwrap();
+//! view.state.set_item(&state);
+//!
+//! let best_action = q_table[view.trailing_range()]
+//!     .iter()
+//!     .enumerate()
 //!     .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
-//!     .map(|(a, _)| Action::from_index_unchecked(a))
+//!     .map(|(a, _)| Action::from_index(a))
 //!     .unwrap();
 //!
 //! assert_eq!(best_action, target);
@@ -212,24 +210,26 @@
 extern crate self as stride_index;
 
 pub mod dynstride;
+mod flat_view;
 pub mod primitives;
 pub mod stride;
+mod view;
 
-pub use dynstride::DynStrideIndex;
-pub use stride::{StrideIndex, StrideView};
+pub use dynstride::{DynStrideIndex, DynStrideIter};
+pub use flat_view::FlatView;
+pub use stride::{StrideIndex, StrideIter};
+pub use view::{StaticView, StrideView, SweepExt, TrailingView};
 
 #[doc(hidden)]
 pub use paste;
 
-/// Convenience alias for the [`StrideView`] associated with a static [`StrideIndex`] type.
-pub type ViewOf<T> = <T as StrideIndex>::View;
-/// Convenience alias for the [`StrideView`] associated with a dynamic [`DynStrideIndex`] type.
-pub type DynViewOf<T> = <T as DynStrideIndex>::View;
+/// Convenience alias for the [`StrideView`] associated with any [`StrideIndex`] or [`DynStrideIndex`] type.
+pub type ViewOf<T> = <T as DynStrideIndex>::View;
 
 #[cfg(feature = "derive")]
 pub use stride_index_derive::{DynStrideIndex, StrideIndex};
 
-pub use primitives::{BoundedUsize, BoundedView, DynBoundedUsize};
+pub use primitives::{BoundedUsize, DynBoundedUsize};
 
 /// Compile-time check that `T::CARDINALITY` fits within `u32::MAX` (e.g. safe for `wasm32` / 32-bit targets).
 pub const fn assert_fits_u32<T: StrideIndex>() {
@@ -280,7 +280,7 @@ pub mod helpers {
     #[inline(always)]
     pub fn static_decode_step<T: StrideIndex>(state: &mut usize) -> T {
         let card = T::CARDINALITY;
-        let val = T::from_index_unchecked(*state % card);
+        let val = T::from_index(*state % card);
         *state /= card;
         val
     }
@@ -288,7 +288,7 @@ pub mod helpers {
     #[inline(always)]
     pub fn dynamic_decode_step<T: DynStrideIndex>(state: &mut usize, spec: &T::Spec) -> T {
         let card = T::cardinality(spec);
-        let val = T::from_index_unchecked_with(*state % card, spec);
+        let val = T::from_index_with(*state % card, spec);
         *state /= card;
         val
     }
@@ -298,7 +298,9 @@ pub mod helpers {
 pub mod prelude {
     pub use crate::IndexOutOfBoundsError;
     pub use crate::dynstride::DynStrideIndex;
-    pub use crate::stride::{StrideIndex, StrideView};
+    pub use crate::flat_view::FlatView;
+    pub use crate::stride::StrideIndex;
+    pub use crate::view::{StaticView, StrideView, SweepExt, TrailingView};
     #[cfg(feature = "derive")]
     pub use stride_index_derive::{DynStrideIndex, StrideIndex};
 }

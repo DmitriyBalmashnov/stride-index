@@ -96,12 +96,12 @@ where
     T: StrideIndex + std::fmt::Debug + PartialEq + Clone,
 {
     // 0. Verify out-of-bounds rejection
-    assert!(T::from_index(T::CARDINALITY).is_err());
-    assert!(T::from_index(T::CARDINALITY + 10).is_err());
+    assert!(T::try_from_index(T::CARDINALITY).is_err());
+    assert!(T::try_from_index(T::CARDINALITY + 10).is_err());
 
     for expected_index in 0..T::CARDINALITY {
         // 1. Index -> Instance -> Index
-        let value = T::from_index(expected_index).expect("Valid index within bounds");
+        let value = T::try_from_index(expected_index).expect("Valid index within bounds");
         let actual_index = value.index();
         assert_eq!(
             actual_index,
@@ -113,7 +113,7 @@ where
         );
 
         // 2. Instance -> Index -> Instance
-        let reconstructed = T::from_index(actual_index).expect("Valid index within bounds");
+        let reconstructed = T::from_index(actual_index);
         assert_eq!(
             reconstructed,
             value,
@@ -138,16 +138,16 @@ where
             std::any::type_name::<T>()
         );
         assert_eq!(
-            T::from_view(view),
+            view.item(),
             value,
-            "from_view mismatch for index {} on {}",
+            "view.item() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<T>()
         );
 
         // 4. In-place View mutation (StrideView::set)
         let target_idx = (expected_index + 1) % T::CARDINALITY;
-        view.set(target_idx)
+        view.try_set(target_idx)
             .expect("Valid target index within bounds");
         assert_eq!(
             view.index(),
@@ -157,12 +157,12 @@ where
         );
 
         // 5. Unchecked & Clamped variants
-        assert_eq!(T::from_index_unchecked(expected_index), value);
+        assert_eq!(T::from_index(expected_index), value);
         assert_eq!(T::from_index_clamped(expected_index), value);
     }
 
     if T::CARDINALITY > 0 {
-        let last_val = T::from_index(T::CARDINALITY - 1).unwrap();
+        let last_val = T::from_index(T::CARDINALITY - 1);
         assert_eq!(T::from_index_clamped(T::CARDINALITY + 100), last_val);
     }
 }
@@ -176,12 +176,13 @@ where
     let card = V::cardinality(spec);
 
     // 0. Verify out-of-bounds rejection
-    assert!(V::from_index_with(card, spec).is_err());
-    assert!(V::from_index_with(card + 10, spec).is_err());
+    assert!(V::try_from_index_with(card, spec).is_err());
+    assert!(V::try_from_index_with(card + 10, spec).is_err());
 
     for expected_index in 0..card {
         // 1. Index -> Instance -> Index
-        let value = V::from_index_with(expected_index, spec).expect("Valid index within bounds");
+        let value =
+            V::try_from_index_with(expected_index, spec).expect("Valid index within bounds");
         let actual_index = value.index_with(spec);
         assert_eq!(
             actual_index,
@@ -193,8 +194,7 @@ where
         );
 
         // 2. Instance -> Index -> Instance
-        let reconstructed =
-            V::from_index_with(actual_index, spec).expect("Valid index within bounds");
+        let reconstructed = V::from_index_with(actual_index, spec);
         assert_eq!(
             reconstructed,
             value,
@@ -219,16 +219,16 @@ where
             std::any::type_name::<V>()
         );
         assert_eq!(
-            V::from_view_with(view, spec),
+            view.item(),
             value,
-            "from_view_with mismatch for index {} on {}",
+            "view.item() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<V>()
         );
 
         // 4. In-place View mutation (StrideView::set, including cross-variant transitions)
         let target_idx = (expected_index + 1) % card;
-        view.set(target_idx)
+        view.try_set(target_idx)
             .expect("Valid target index within bounds");
         assert_eq!(
             view.index(),
@@ -237,19 +237,19 @@ where
             std::any::type_name::<V>()
         );
         assert_eq!(
-            V::from_view_with(view, spec),
-            V::from_index_with(target_idx, spec).unwrap(),
-            "from_view_with after View::set() mismatch on {}",
+            view.item(),
+            V::from_index_with(target_idx, spec),
+            "view.item() after View::set() mismatch on {}",
             std::any::type_name::<V>()
         );
 
         // 5. Unchecked & Clamped variants
-        assert_eq!(V::from_index_unchecked_with(expected_index, spec), value);
+        assert_eq!(V::from_index_with(expected_index, spec), value);
         assert_eq!(V::from_index_clamped_with(expected_index, spec), value);
     }
 
     if card > 0 {
-        let last_val = V::from_index_with(card - 1, spec).unwrap();
+        let last_val = V::from_index_with(card - 1, spec);
         assert_eq!(V::from_index_clamped_with(card + 100, spec), last_val);
     }
 }
@@ -302,14 +302,11 @@ fn test_dynamic_3d_space_laws() {
     assert_multi_index_laws_from_spec::<Dynamic3DSpace, _>(&spec);
 
     // Test in-place StrideView::set for 3-member dynamic struct
-    let space = Dynamic3DSpace::from_index_with(0, &spec).unwrap();
+    let space = Dynamic3DSpace::from_index_with(0, &spec);
     let mut view = space.to_view_with(&spec);
-    view.set(23).unwrap();
+    view.set(23);
     assert_eq!(view.index(), 23);
-    assert_eq!(
-        Dynamic3DSpace::from_view_with(view, &spec).index_with(&spec),
-        23
-    );
+    assert_eq!(view.item().index_with(&spec), 23);
 }
 
 #[test]
@@ -323,14 +320,11 @@ fn test_dynamic_3d_tuple_laws() {
     assert_multi_index_laws_from_spec::<Dynamic3DTuple, _>(&spec);
 
     // Test in-place StrideView::set for 3-member dynamic tuple struct
-    let tuple_space = Dynamic3DTuple::from_index_with(0, &spec).unwrap();
+    let tuple_space = Dynamic3DTuple::from_index_with(0, &spec);
     let mut view = tuple_space.to_view_with(&spec);
-    view.set(7).unwrap();
+    view.set(7);
     assert_eq!(view.index(), 7);
-    assert_eq!(
-        Dynamic3DTuple::from_view_with(view, &spec).index_with(&spec),
-        7
-    );
+    assert_eq!(view.item().index_with(&spec), 7);
 }
 
 #[test]
@@ -376,7 +370,7 @@ fn test_dynamic_nested_struct_in_enum_laws() {
 // Write { id: 2, val: 5.0 } starts at offset 6. Local index: 2*2 + 1 = 5. Total index = 11.
 #[case(11, Command::Write { id: BoundedI32::from(2), val: TinyBinned::from(5.0) })]
 fn test_command_specific_mappings(#[case] index: usize, #[case] expected_cmd: Command) {
-    let decoded = Command::from_index(index).unwrap();
+    let decoded = Command::from_index(index);
     assert_eq!(decoded, expected_cmd);
     assert_eq!(expected_cmd.index(), index);
 }

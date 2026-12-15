@@ -22,16 +22,17 @@ impl StructStrategy for StaticStrategy {
         let krate = stride_index_crate();
         let (ty, acc) = (&f.ty, f.accessor());
 
+        let view_field_ty = quote!(#krate::FlatView<#ty>);
         FieldMapping {
             spec_field_def: None,
-            // Field type is directly BoundedView<#ty> — NO generic __V parameters!
-            view_field_def: f.def_token(vis, quote!(#krate::primitives::BoundedView<#ty>)),
-            to_view_init: f.init_token(
-                quote!(#krate::primitives::BoundedView::new_clamped(#krate::StrideIndex::index(&self.#acc))),
+            // Field type is directly FlatView<#ty> — projection-free & 1-usize!
+            view_field_def: f.def_token(vis, view_field_ty.clone()),
+            view_field_ty,
+            from_item_init: f.init_token(
+                quote!(#krate::StrideView::from_item(&item.#acc, ())),
             ),
-            from_view_init: f.init_token(
-                quote!(#krate::StrideIndex::from_index_unchecked(view.#acc.get())),
-            ),
+            item_init: f.init_token(quote!(#krate::StrideView::item(&self.#acc))),
+            spec_from_view_init: None,
             decode_step: field_decode_step(&f.ty, &f.val_id, None),
             read_accessor: quote!(&self.#acc),
             mut_accessor: quote!(&mut self.#acc),
@@ -66,6 +67,20 @@ impl StructStrategy for StaticStrategy {
         )
     }
 
+    fn view_spec_type(&self, _: &Ident, _: &GenericsContext) -> TokenStream {
+        quote!(())
+    }
+
+    fn view_spec_body(
+        &self,
+        _: &Ident,
+        _: &GenericsContext,
+        _: &ContainerFields,
+        _: &[TokenStream],
+    ) -> TokenStream {
+        quote!(())
+    }
+
     fn trait_impl(
         &self,
         name: &Ident,
@@ -82,18 +97,15 @@ impl StructStrategy for StaticStrategy {
         );
         let view_name = d.view_name;
 
-        let (card_expr, index_expr, to_view_inst, from_view_inst, decodes, constructor) = (
+        let (card_expr, index_expr, decodes, constructor) = (
             d.cardinality_expr,
             d.index_expr,
-            d.to_view_inst,
-            d.from_view_inst,
             d.decodes,
             d.constructor,
         );
 
         quote! {
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
-                // ✅ Projection-free! No <#ty as StrideIndex>::View!
                 type View = #view_name #ty_generics;
                 const CARDINALITY: ::core::primitive::usize = #card_expr;
 
@@ -102,18 +114,14 @@ impl StructStrategy for StaticStrategy {
                     #index_expr
                 }
 
-                #[inline(always)]
-                fn to_view(&self) -> Self::View {
-                    #to_view_inst
-                }
-
-                #[inline(always)]
-                fn from_view(view: Self::View) -> Self {
-                    #from_view_inst
-                }
-
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked(index: ::core::primitive::usize) -> Self {
+                fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::CARDINALITY,
+                        "StrideIndex::from_index: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::CARDINALITY
+                    );
                     let mut state = index;
                     #(#decodes)*
                     #constructor
@@ -140,19 +148,31 @@ impl StructStrategy for StaticStrategy {
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
             #vis struct #view_name;
 
-            impl #krate::StrideView for #view_name {
+            impl #impl_generics #krate::StrideView for #view_name #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = ();
+                #[inline(always)] fn from_item(_: &Self::Item, _: ()) -> Self { #view_name }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize, _: ()) -> Self {
+                    ::core::debug_assert!(index < 1, "StrideView::from_index: index {} out of bounds for cardinality 1", index);
+                    #view_name
+                }
+                #[inline(always)] fn spec(&self) -> () {}
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..1 }
-                #[inline(always)] fn set_unchecked(&mut self, _val: ::core::primitive::usize) {}
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    ::core::debug_assert!(val < 1, "StrideView::set: index {} out of bounds for cardinality 1", val);
+                }
+                #[inline(always)] fn item(&self) -> Self::Item { #name }
             }
 
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
                 type View = #view_name;
                 const CARDINALITY: ::core::primitive::usize = 1;
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
-                #[inline(always)] fn from_index_unchecked(_: ::core::primitive::usize) -> Self { Self }
-                #[inline(always)] fn to_view(&self) -> Self::View { #view_name }
-                #[inline(always)] fn from_view(_: Self::View) -> Self { Self }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(index < 1, "StrideIndex::from_index: index {} out of bounds for cardinality 1", index);
+                    Self
+                }
             }
         }
     }
@@ -230,12 +250,12 @@ impl EnumStrategy for StaticStrategy {
             .push(quote!(#val_pat => #offset + #var_index_expr));
         col.cardinality_terms.push(var_card.clone());
 
-        // View enum fields are directly BoundedView<#ty>
+        // View enum fields are directly FlatView<#ty>
         let v_fields: Vec<TokenStream> = fields
             .iter()
             .map(|f| {
                 let ty = &f.ty;
-                f.def_token(&empty_vis, quote!(#krate::primitives::BoundedView<#ty>))
+                f.def_token(&empty_vis, quote!(#krate::FlatView<#ty>))
             })
             .collect();
         let v_def = container.wrap_variant_definition(&v_fields);
@@ -245,9 +265,7 @@ impl EnumStrategy for StaticStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(
-                    quote!(#krate::primitives::BoundedView::new_clamped(#krate::StrideIndex::index(#val_id))),
-                )
+                f.init_token(quote!(#krate::StrideView::from_item(#val_id, ())))
             })
             .collect();
         let to_v_inst = container.wrap_instantiation(&quote!(#view_name::#var_ident), &to_v_inits);
@@ -257,7 +275,7 @@ impl EnumStrategy for StaticStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(quote!(#krate::StrideIndex::from_index_unchecked(#val_id.get())))
+                f.init_token(quote!(#krate::StrideView::item(#val_id)))
             })
             .collect();
         let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);
@@ -332,15 +350,27 @@ impl EnumStrategy for StaticStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let view_index_arms = &col.view_index_arms;
+        let (view_index_arms, to_view_arms, from_view_arms) = (
+            &col.view_index_arms,
+            &col.to_view_arms,
+            &col.from_view_arms,
+        );
 
         quote! {
             impl #impl_generics #krate::StrideView for #view_name #ty_generics #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = ();
+                #[inline(always)] fn from_item(item: &Self::Item, _: ()) -> Self { match item { #(#to_view_arms,)* } }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize, _: ()) -> Self {
+                    Self::from_item(&<#name #ty_generics as #krate::StrideIndex>::from_index(index), ())
+                }
+                #[inline(always)] fn spec(&self) -> () {}
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#view_index_arms,)* } }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..#total_cardinality }
-                #[inline(always)] fn set_unchecked(&mut self, val: ::core::primitive::usize) {
-                    *self = <#name #ty_generics as #krate::StrideIndex>::from_index_unchecked(val).to_view();
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    *self = Self::from_index(val, ());
                 }
+                #[inline(always)] fn item(&self) -> Self::Item { match self { #(#from_view_arms,)* } }
             }
         }
     }
@@ -359,22 +389,21 @@ impl EnumStrategy for StaticStrategy {
             &gen_ctx.where_clause,
         );
         let view_name = format_ident!("{}View", name);
-        let (index_arms, to_view_arms, from_view_arms, from_index_branches) = (
-            &col.index_arms,
-            &col.to_view_arms,
-            &col.from_view_arms,
-            &col.from_index_branches,
-        );
+        let (index_arms, from_index_branches) = (&col.index_arms, &col.from_index_branches);
 
         quote! {
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
                 type View = #view_name #ty_generics;
                 const CARDINALITY: ::core::primitive::usize = #total_cardinality;
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#index_arms,)* } }
-                #[inline(always)] fn to_view(&self) -> Self::View { match self { #(#to_view_arms,)* } }
-                #[inline(always)] fn from_view(view: Self::View) -> Self { match view { #(#from_view_arms,)* } }
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked(index: ::core::primitive::usize) -> Self {
+                fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::CARDINALITY,
+                        "StrideIndex::from_index: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::CARDINALITY
+                    );
                     let mut state = index;
                     #(#from_index_branches)*
                     unreachable!()

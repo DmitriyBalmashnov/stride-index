@@ -1,6 +1,6 @@
 // stride-index/src/primitives/binnedfloat.rs
 
-use crate::{BoundedView, StrideIndex};
+use crate::{FlatView, IndexOutOfBoundsError, StrideIndex};
 use core::marker::PhantomData;
 
 /// Compile-time inclusive bounds (`MIN..=MAX`) for a [`BinnedFloat`] domain.
@@ -68,7 +68,7 @@ impl<B: FloatBounds<f64>, const BINS: usize> BinnedFloatScalar<B, BINS> for f64 
 /// A continuous floating-point value uniformly discretized into `BINS` static buckets over `B::MIN..=B::MAX`.
 ///
 /// Construct type aliases concisely with [`binned_f32!`](crate::binned_f32) or [`binned_f64!`](crate::binned_f64).
-#[derive(Debug, PartialEq, Copy, Clone)]
+#[derive(PartialEq, Copy, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -77,6 +77,7 @@ impl<B: FloatBounds<f64>, const BINS: usize> BinnedFloatScalar<B, BINS> for f64 
         bound(serialize = "T: serde::Serialize", deserialize = "T: serde::Deserialize<'de>")
     )
 )]
+#[repr(transparent)]
 pub struct BinnedFloat<T, B, const BINS: usize>
 where
     T: BinnedFloatScalar<B, BINS>,
@@ -96,12 +97,75 @@ where
     T: BinnedFloatScalar<B, BINS>,
     B: FloatBounds<T>,
 {
+    pub const BINBOUNDS: [T; BINS] = T::BINBOUNDS;
+
+    /// Constructs a [`BinnedFloat`], `debug_assert!`ing that `val` is within `B::MIN..=B::MAX`.
+    #[must_use]
     #[inline(always)]
-    pub fn get(&self) -> T {
-        self.val
+    pub fn new(val: T) -> Self {
+        debug_assert!(
+            val >= B::MIN && val <= B::MAX,
+            "BinnedFloat::new: value out of bounds"
+        );
+        Self {
+            val,
+            _marker: PhantomData,
+        }
     }
 
-    pub const BINBOUNDS: [T; BINS] = T::BINBOUNDS;
+    /// Constructs a [`BinnedFloat`], returning `Err` if `val` is outside `B::MIN..=B::MAX` (or `NaN`).
+    #[inline(always)]
+    pub fn try_new(val: T) -> Result<Self, IndexOutOfBoundsError> {
+        if val >= B::MIN && val <= B::MAX {
+            Ok(Self {
+                val,
+                _marker: PhantomData,
+            })
+        } else {
+            Err(IndexOutOfBoundsError {
+                index: BINS,
+                cardinality: BINS,
+            })
+        }
+    }
+
+    /// Constructs a [`BinnedFloat`], clamping `val` to `B::MIN..=B::MAX`.
+    #[must_use]
+    #[inline(always)]
+    pub fn new_clamped(val: T) -> Self {
+        Self {
+            val: T::clamp_bounds(val),
+            _marker: PhantomData,
+        }
+    }
+
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(&self) -> T {
+        self.val
+    }
+}
+
+impl<T, B, const BINS: usize> core::fmt::Debug for BinnedFloat<T, B, BINS>
+where
+    T: BinnedFloatScalar<B, BINS> + core::fmt::Debug,
+    B: FloatBounds<T>,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("BinnedFloat").field(&self.val).finish()
+    }
+}
+
+impl<T, B, const BINS: usize> PartialOrd for BinnedFloat<T, B, BINS>
+where
+    T: BinnedFloatScalar<B, BINS>,
+    B: FloatBounds<T>,
+    Self: PartialEq,
+{
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        self.val.partial_cmp(&other.val)
+    }
 }
 
 impl<T, B, const BINS: usize> From<T> for BinnedFloat<T, B, BINS>
@@ -111,10 +175,7 @@ where
 {
     #[inline(always)]
     fn from(value: T) -> Self {
-        Self {
-            val: T::clamp_bounds(value),
-            _marker: PhantomData,
-        }
+        Self::new_clamped(value)
     }
 }
 
@@ -123,7 +184,7 @@ where
     T: BinnedFloatScalar<B, BINS>,
     B: FloatBounds<T> + 'static,
 {
-    type View = BoundedView<Self>;
+    type View = FlatView<Self>;
     const CARDINALITY: usize = BINS;
 
     #[inline(always)]
@@ -135,7 +196,11 @@ where
     }
 
     #[inline(always)]
-    fn from_index_unchecked(index: usize) -> Self {
+    fn from_index(index: usize) -> Self {
+        debug_assert!(
+            index < BINS,
+            "BinnedFloat::from_index: index {index} out of bounds for cardinality {BINS}"
+        );
         Self {
             val: T::BINBOUNDS[index],
             _marker: PhantomData,
@@ -149,16 +214,6 @@ where
             val: T::BINBOUNDS[clamped],
             _marker: PhantomData,
         }
-    }
-
-    #[inline(always)]
-    fn to_view(&self) -> Self::View {
-        BoundedView::new_clamped(self.index())
-    }
-
-    #[inline(always)]
-    fn from_view(view: Self::View) -> Self {
-        Self::from_index_unchecked(view.get())
     }
 }
 
@@ -177,7 +232,7 @@ macro_rules! binned_f64 {
     };
     ($vis:vis $alias_name:ident, $min:expr, $max:expr, $bins:expr) => {
         $crate::paste::paste! {
-            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::cmp::PartialOrd, ::core::cmp::Ord, ::core::hash::Hash)]
             $vis struct [<$alias_name Bounds>];
 
             impl $crate::primitives::FloatBounds<f64> for [<$alias_name Bounds>] {
@@ -205,7 +260,7 @@ macro_rules! binned_f32 {
     };
     ($vis:vis $alias_name:ident, $min:expr, $max:expr, $bins:expr) => {
         $crate::paste::paste! {
-            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::cmp::PartialOrd, ::core::cmp::Ord, ::core::hash::Hash)]
             $vis struct [<$alias_name Bounds>];
 
             impl $crate::primitives::FloatBounds<f32> for [<$alias_name Bounds>] {
@@ -241,7 +296,7 @@ mod tests {
     #[case(2, 0.0)]
     fn binnedf64_from_index(#[case] idx: usize, #[case] val: f64) {
         binned_f64!(A, -10.0, 5.0, 3);
-        let a = A::from_index(idx).unwrap();
+        let a = A::from_index(idx);
         assert_relative_eq!(a.get(), val);
     }
 }

@@ -12,9 +12,11 @@ pub use static_impl::StaticStrategy;
 
 pub struct FieldMapping {
     pub spec_field_def: Option<TokenStream>,
+    pub view_field_ty: TokenStream,
     pub view_field_def: TokenStream,
-    pub to_view_init: TokenStream,
-    pub from_view_init: TokenStream,
+    pub from_item_init: TokenStream,
+    pub item_init: TokenStream,
+    pub spec_from_view_init: Option<TokenStream>,
     pub decode_step: TokenStream,
     pub read_accessor: TokenStream,
     pub mut_accessor: TokenStream,
@@ -26,8 +28,6 @@ pub struct StructEmissionData<'a> {
     pub spec_name: &'a Ident,
     pub index_expr: &'a TokenStream,
     pub cardinality_expr: &'a TokenStream,
-    pub to_view_inst: &'a TokenStream,
-    pub from_view_inst: &'a TokenStream,
     pub decodes: &'a [TokenStream],
     pub constructor: &'a TokenStream,
 }
@@ -49,6 +49,14 @@ pub trait StructStrategy {
         field_count: usize,
         gen_ctx: &GenericsContext,
     ) -> (TokenStream, TokenStream, Option<TokenStream>);
+    fn view_spec_type(&self, spec_name: &Ident, gen_ctx: &GenericsContext) -> TokenStream;
+    fn view_spec_body(
+        &self,
+        spec_name: &Ident,
+        gen_ctx: &GenericsContext,
+        container: &ContainerFields,
+        spec_from_view_inits: &[TokenStream],
+    ) -> TokenStream;
     fn trait_impl(
         &self,
         name: &Ident,

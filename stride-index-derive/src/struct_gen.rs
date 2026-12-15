@@ -43,12 +43,16 @@ pub fn impl_struct(
         .map(|m| m.view_field_def.clone())
         .chain(strategy.phantom_view_field(vis, &gen_ctx, container.is_named()))
         .collect();
-    let to_view_inits: Vec<_> = mappings
+    let from_item_inits: Vec<_> = mappings
         .iter()
-        .map(|m| m.to_view_init.clone())
+        .map(|m| m.from_item_init.clone())
         .chain(strategy.phantom_to_view_init(&gen_ctx, container.is_named()))
         .collect();
-    let from_view_inits: Vec<_> = mappings.iter().map(|m| m.from_view_init.clone()).collect();
+    let item_inits: Vec<_> = mappings.iter().map(|m| m.item_init.clone()).collect();
+    let spec_from_view_inits: Vec<_> = mappings
+        .iter()
+        .filter_map(|m| m.spec_from_view_init.clone())
+        .collect();
     let decodes: Vec<_> = mappings
         .iter()
         .rev()
@@ -85,8 +89,6 @@ pub fn impl_struct(
         spec_name: &spec_name,
         index_expr: &horner.index_expr,
         cardinality_expr: &horner.cardinality_expr,
-        to_view_inst: &container.wrap_instantiation(&quote!(#view_name), &to_view_inits),
-        from_view_inst: &container.wrap_instantiation(&quote!(Self), &from_view_inits),
         decodes: &decodes,
         constructor: &container.self_constructor(),
     };
@@ -95,20 +97,85 @@ pub fn impl_struct(
     let (dynamic_horner, dynamic_card_product, dynamic_set_stmts) =
         (radix.index_expr, radix.card_product_expr, radix.set_stmts);
 
+    let ty_generics = &gen_ctx.ty_generics;
+    let view_spec_ty = strategy.view_spec_type(&spec_name, &gen_ctx);
+    let view_spec_body =
+        strategy.view_spec_body(&spec_name, &gen_ctx, &container, &spec_from_view_inits);
+    let from_item_inst = container.wrap_instantiation(&quote!(#view_name), &from_item_inits);
+    let item_inst = container.wrap_instantiation(&quote!(#name), &item_inits);
+
+    let trailing_impl = mappings.last().map(|last| {
+        let last_ty = &last.view_field_ty;
+        let last_read = &last.read_accessor;
+        quote! {
+            impl #view_gen_decl #krate::TrailingView for #view_name #view_gen_use #view_where {
+                type Trailing = #last_ty;
+
+                #[inline(always)]
+                fn trailing(&self) -> &Self::Trailing {
+                    #last_read
+                }
+            }
+        }
+    });
+
     Ok(quote! {
         #spec_block
         #view_def
         #view_boilerplate
 
         impl #view_gen_decl #krate::StrideView for #view_name #view_gen_use #view_where {
-            #[inline(always)] fn index(&self) -> ::core::primitive::usize { #dynamic_horner }
-            #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..(#dynamic_card_product) }
-            #[inline(always)] fn set_unchecked(&mut self, val: ::core::primitive::usize) {
+            type Item = #name #ty_generics;
+            type Spec = #view_spec_ty;
+
+            #[inline(always)]
+            #[allow(unused_variables)]
+            fn from_item(item: &Self::Item, spec: Self::Spec) -> Self {
+                #from_item_inst
+            }
+
+            #[inline(always)]
+            fn from_index(index: ::core::primitive::usize, spec: Self::Spec) -> Self {
+                Self::from_item(
+                    &<#name #ty_generics as #krate::DynStrideIndex>::from_index_with(index, &spec),
+                    spec,
+                )
+            }
+
+            #[inline(always)]
+            fn spec(&self) -> Self::Spec {
+                #view_spec_body
+            }
+
+            #[inline(always)]
+            fn index(&self) -> ::core::primitive::usize {
+                #dynamic_horner
+            }
+
+            #[inline(always)]
+            fn range(&self) -> ::core::ops::Range<::core::primitive::usize> {
+                0..(#dynamic_card_product)
+            }
+
+            #[inline(always)]
+            fn set(&mut self, val: ::core::primitive::usize) {
+                ::core::debug_assert!(
+                    val < #krate::StrideView::size(self),
+                    "StrideView::set: index {} out of bounds for cardinality {}",
+                    val,
+                    #krate::StrideView::size(self)
+                );
                 let mut state = val;
                 #dynamic_set_stmts
             }
+
+            #[inline(always)]
+            fn item(&self) -> Self::Item {
+                #item_inst
+            }
         }
 
+        #trailing_impl
         #trait_impl
     })
 }

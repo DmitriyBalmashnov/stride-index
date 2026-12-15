@@ -1,10 +1,7 @@
 // stride-index/src/primitives/boundedi32.rs
 
-use super::DynBoundedUsize;
 use super::boundedusize::clamp_index;
-use crate::{DynStrideIndex, StrideIndex, StrideView};
-use core::marker::PhantomData;
-use core::ops::{Deref, Range};
+use crate::{DynStrideIndex, FlatView, StrideIndex};
 
 #[inline(always)]
 const fn clamp_i32(val: i32, min: i32, max: i32) -> i32 {
@@ -17,155 +14,11 @@ const fn clamp_i32(val: i32, min: i32, max: i32) -> i32 {
     }
 }
 
-/// A zero-cost, transparent single-word View parameterized by the indexed type `T`.
-#[repr(transparent)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent, bound = ""))]
-pub struct BoundedView<T> {
-    index: usize,
-    _marker: PhantomData<fn() -> T>,
-}
-
-impl<T: StrideIndex> BoundedView<T> {
-    #[inline(always)]
-    pub const fn new(index: usize) -> Result<Self, crate::IndexOutOfBoundsError> {
-        if index >= T::CARDINALITY {
-            Err(crate::IndexOutOfBoundsError {
-                index,
-                cardinality: T::CARDINALITY,
-            })
-        } else {
-            Ok(Self {
-                index,
-                _marker: PhantomData,
-            })
-        }
-    }
-
-    #[must_use]
-    #[inline(always)]
-    pub const fn new_unchecked(index: usize) -> Self {
-        Self {
-            index,
-            _marker: PhantomData,
-        }
-    }
-
-    #[must_use]
-    #[inline(always)]
-    pub const fn new_clamped(index: usize) -> Self {
-        Self {
-            index: clamp_index(index, T::CARDINALITY),
-            _marker: PhantomData,
-        }
-    }
-
-    #[must_use]
-    #[inline(always)]
-    pub const fn get(&self) -> usize {
-        self.index
-    }
-}
-
-impl<T: StrideIndex> StrideView for BoundedView<T> {
-    #[inline(always)]
-    fn index(&self) -> usize {
-        self.index
-    }
-
-    #[inline(always)]
-    fn range(&self) -> Range<usize> {
-        0..T::CARDINALITY
-    }
-
-    #[inline(always)]
-    fn set_unchecked(&mut self, val: usize) {
-        self.index = val;
-    }
-
-    #[inline(always)]
-    fn set_clamped(&mut self, val: usize) {
-        self.index = clamp_index(val, T::CARDINALITY);
-    }
-}
-
-// --- Unconditional Core Traits (Bypasses derive trait-bound trap) ---
-
-impl<T> Copy for BoundedView<T> {}
-
-impl<T> Clone for BoundedView<T> {
-    #[inline(always)]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> PartialEq for BoundedView<T> {
-    #[inline(always)]
-    fn eq(&self, other: &Self) -> bool {
-        self.index == other.index
-    }
-}
-
-impl<T> Eq for BoundedView<T> {}
-
-impl<T> PartialOrd for BoundedView<T> {
-    #[inline(always)]
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl<T> Ord for BoundedView<T> {
-    #[inline(always)]
-    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.index.cmp(&other.index)
-    }
-}
-
-impl<T> core::hash::Hash for BoundedView<T> {
-    #[inline(always)]
-    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.index.hash(state);
-    }
-}
-
-impl<T> core::fmt::Debug for BoundedView<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("BoundedView").field(&self.index).finish()
-    }
-}
-
-impl<T> core::fmt::Display for BoundedView<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{}", self.index)
-    }
-}
-
-impl<T> Deref for BoundedView<T> {
-    type Target = usize;
-
-    #[inline(always)]
-    fn deref(&self) -> &Self::Target {
-        &self.index
-    }
-}
-
-impl<T: StrideIndex> Default for BoundedView<T> {
-    #[inline(always)]
-    fn default() -> Self {
-        Self::new_clamped(0)
-    }
-}
-
-// Type alias for backwards compatibility or explicit naming
-#[allow(dead_code)]
-pub type BoundedI32View<const MIN: i32, const MAX: i32> = BoundedView<BoundedI32<MIN, MAX>>;
-
 /// Statically bounded i32 with clean inline const generics.
-#[derive(Debug, PartialEq, Hash, Eq, Copy, Clone)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
+#[repr(transparent)]
 pub struct BoundedI32<const MIN: i32, const MAX: i32> {
     val: i32,
 }
@@ -185,8 +38,17 @@ impl<const MIN: i32, const MAX: i32> BoundedI32<MIN, MAX> {
         span as usize
     };
 
+    /// Creates a [`BoundedI32`], `debug_assert!`ing that `val` is within `MIN..=MAX`.
+    #[must_use]
     #[inline(always)]
-    pub const fn new(val: i32) -> Result<Self, crate::IndexOutOfBoundsError> {
+    pub const fn new(val: i32) -> Self {
+        debug_assert!(val >= MIN && val <= MAX, "BoundedI32::new: value out of bounds");
+        Self { val }
+    }
+
+    /// Creates a [`BoundedI32`], returning `Err` if `val` is outside `MIN..=MAX`.
+    #[inline(always)]
+    pub const fn try_new(val: i32) -> Result<Self, crate::IndexOutOfBoundsError> {
         if val < MIN || val > MAX {
             let diff = val as i64 - MIN as i64;
             let idx = if diff < 0 { 0 } else { diff } as usize;
@@ -201,12 +63,6 @@ impl<const MIN: i32, const MAX: i32> BoundedI32<MIN, MAX> {
 
     #[must_use]
     #[inline(always)]
-    pub const fn new_unchecked(val: i32) -> Self {
-        Self { val }
-    }
-
-    #[must_use]
-    #[inline(always)]
     pub const fn new_clamped(val: i32) -> Self {
         Self {
             val: clamp_i32(val, MIN, MAX),
@@ -215,33 +71,8 @@ impl<const MIN: i32, const MAX: i32> BoundedI32<MIN, MAX> {
 
     #[must_use]
     #[inline(always)]
-    pub fn get(&self) -> i32 {
+    pub const fn get(&self) -> i32 {
         self.val
-    }
-
-    #[inline(always)]
-    pub fn from_index(index: usize) -> Result<Self, crate::IndexOutOfBoundsError> {
-        <Self as StrideIndex>::from_index(index)
-    }
-    #[inline(always)]
-    pub fn from_index_unchecked(index: usize) -> Self {
-        <Self as StrideIndex>::from_index_unchecked(index)
-    }
-    #[inline(always)]
-    pub fn from_index_clamped(index: usize) -> Self {
-        <Self as StrideIndex>::from_index_clamped(index)
-    }
-    #[inline(always)]
-    pub fn index(&self) -> usize {
-        <Self as StrideIndex>::index(self)
-    }
-    #[inline(always)]
-    pub fn to_view(&self) -> BoundedView<Self> {
-        <Self as StrideIndex>::to_view(self)
-    }
-    #[inline(always)]
-    pub fn from_view(view: BoundedView<Self>) -> Self {
-        <Self as StrideIndex>::from_view(view)
     }
 }
 
@@ -253,7 +84,7 @@ impl<const MIN: i32, const MAX: i32> From<i32> for BoundedI32<MIN, MAX> {
 }
 
 impl<const MIN: i32, const MAX: i32> StrideIndex for BoundedI32<MIN, MAX> {
-    type View = BoundedView<Self>;
+    type View = FlatView<Self>;
     const CARDINALITY: usize = Self::CARDINALITY;
 
     #[inline(always)]
@@ -262,34 +93,27 @@ impl<const MIN: i32, const MAX: i32> StrideIndex for BoundedI32<MIN, MAX> {
     }
 
     #[inline(always)]
-    fn from_index_unchecked(index: usize) -> Self {
+    fn from_index(index: usize) -> Self {
+        debug_assert!(
+            index < Self::CARDINALITY,
+            "BoundedI32::from_index: index {index} out of bounds for cardinality {}",
+            Self::CARDINALITY
+        );
         Self {
             val: (MIN as i64 + index as i64) as i32,
         }
     }
-
-    #[inline(always)]
-    fn to_view(&self) -> Self::View {
-        BoundedView {
-            index: self.index(),
-            _marker: PhantomData,
-        }
-    }
-
-    #[inline(always)]
-    fn from_view(view: Self::View) -> Self {
-        Self::from_index_unchecked(view.index)
-    }
 }
 
 /// A runtime-bounded `i32` indexed relative to a [`DynBoundedI32Spec`] (`min..=max`).
-#[derive(Clone, Copy, Debug, PartialEq, Hash, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
+#[repr(transparent)]
 pub struct DynBoundedI32(pub i32);
 
 /// Runtime inclusive bounds (`min..=max`) specifying the valid domain of a [`DynBoundedI32`].
-#[derive(Clone, Copy, Debug, PartialEq, Hash, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DynBoundedI32Spec {
     min: i32,
@@ -316,8 +140,20 @@ impl DynBoundedI32Spec {
 }
 
 impl DynBoundedI32 {
+    /// Creates a [`DynBoundedI32`], `debug_assert!`ing that `val` is within `spec.min()..=spec.max()`.
+    #[must_use]
     #[inline(always)]
-    pub const fn new(
+    pub const fn new(val: i32, spec: &DynBoundedI32Spec) -> Self {
+        debug_assert!(
+            val >= spec.min && val <= spec.max,
+            "DynBoundedI32::new: value out of bounds"
+        );
+        Self(val)
+    }
+
+    /// Creates a [`DynBoundedI32`], returning `Err` if `val` is outside `spec.min()..=spec.max()`.
+    #[inline(always)]
+    pub const fn try_new(
         val: i32,
         spec: &DynBoundedI32Spec,
     ) -> Result<Self, crate::IndexOutOfBoundsError> {
@@ -337,20 +173,27 @@ impl DynBoundedI32 {
 
     #[must_use]
     #[inline(always)]
-    pub const fn new_unchecked(val: i32) -> Self {
-        Self(val)
+    pub const fn new_clamped(val: i32, spec: &DynBoundedI32Spec) -> Self {
+        Self(clamp_i32(val, spec.min, spec.max))
     }
 
     #[must_use]
     #[inline(always)]
-    pub const fn new_clamped(val: i32, spec: &DynBoundedI32Spec) -> Self {
-        Self(clamp_i32(val, spec.min, spec.max))
+    pub const fn get(&self) -> i32 {
+        self.0
+    }
+}
+
+impl From<i32> for DynBoundedI32 {
+    #[inline(always)]
+    fn from(val: i32) -> Self {
+        Self(val)
     }
 }
 
 impl DynStrideIndex for DynBoundedI32 {
     type Spec = DynBoundedI32Spec;
-    type View = DynBoundedUsize;
+    type View = FlatView<Self>;
 
     #[inline(always)]
     fn cardinality(spec: &Self::Spec) -> usize {
@@ -370,7 +213,12 @@ impl DynStrideIndex for DynBoundedI32 {
     }
 
     #[inline(always)]
-    fn from_index_unchecked_with(idx: usize, spec: &Self::Spec) -> Self {
+    fn from_index_with(idx: usize, spec: &Self::Spec) -> Self {
+        debug_assert!(
+            idx < Self::cardinality(spec),
+            "DynBoundedI32::from_index_with: index {idx} out of bounds for cardinality {}",
+            Self::cardinality(spec)
+        );
         Self((spec.min as i64 + idx as i64) as i32)
     }
 
@@ -379,15 +227,5 @@ impl DynStrideIndex for DynBoundedI32 {
         let card = Self::cardinality(spec);
         let clamped = clamp_index(idx, card);
         Self((spec.min as i64 + clamped as i64) as i32)
-    }
-
-    #[inline(always)]
-    fn to_view_with(&self, spec: &Self::Spec) -> Self::View {
-        DynBoundedUsize::new_clamped(self.index_with(spec), Self::cardinality(spec))
-    }
-
-    #[inline(always)]
-    fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self {
-        Self::from_index_clamped_with(view.get(), spec)
     }
 }

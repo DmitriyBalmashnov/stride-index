@@ -22,13 +22,16 @@ impl StructStrategy for DynamicStrategy {
         let (ty, acc) = (&f.ty, f.accessor());
         let spec_acc = quote!(&spec.#acc);
 
+        let view_field_ty = quote!(<#ty as #krate::DynStrideIndex>::View);
         FieldMapping {
             spec_field_def: Some(f.def_token(vis, quote!(<#ty as #krate::DynStrideIndex>::Spec))),
-            view_field_def: f.def_token(vis, quote!(<#ty as #krate::DynStrideIndex>::View)),
-            to_view_init: f
-                .init_token(quote!(#krate::DynStrideIndex::to_view_with(&self.#acc, #spec_acc))),
-            from_view_init: f
-                .init_token(quote!(#krate::DynStrideIndex::from_view_with(view.#acc, #spec_acc))),
+            view_field_def: f.def_token(vis, view_field_ty.clone()),
+            view_field_ty,
+            from_item_init: f.init_token(
+                quote!(<<#ty as #krate::DynStrideIndex>::View as #krate::StrideView>::from_item(&item.#acc, spec.#acc)),
+            ),
+            item_init: f.init_token(quote!(#krate::StrideView::item(&self.#acc))),
+            spec_from_view_init: Some(f.init_token(quote!(#krate::StrideView::spec(&self.#acc)))),
             decode_step: field_decode_step(&f.ty, &f.val_id, Some(&spec_acc)),
             read_accessor: quote!(&self.#acc),
             mut_accessor: quote!(&mut self.#acc),
@@ -86,6 +89,26 @@ impl StructStrategy for DynamicStrategy {
         )
     }
 
+    fn view_spec_type(&self, spec_name: &Ident, gen_ctx: &GenericsContext) -> TokenStream {
+        let ty_generics = &gen_ctx.ty_generics;
+        quote!(#spec_name #ty_generics)
+    }
+
+    fn view_spec_body(
+        &self,
+        spec_name: &Ident,
+        gen_ctx: &GenericsContext,
+        container: &ContainerFields,
+        spec_from_view_inits: &[TokenStream],
+    ) -> TokenStream {
+        let inits: Vec<_> = spec_from_view_inits
+            .iter()
+            .cloned()
+            .chain(gen_ctx.phantom_init(container.is_named()))
+            .collect();
+        container.wrap_instantiation(&quote!(#spec_name), &inits)
+    }
+
     fn trait_impl(
         &self,
         name: &Ident,
@@ -101,11 +124,9 @@ impl StructStrategy for DynamicStrategy {
             &gen_ctx.where_clause,
         );
         let (spec_name, view_name) = (d.spec_name, d.view_name);
-        let (card_expr, index_expr, to_view_inst, from_view_inst, decodes, constructor) = (
+        let (card_expr, index_expr, decodes, constructor) = (
             d.cardinality_expr,
             d.index_expr,
-            d.to_view_inst,
-            d.from_view_inst,
             d.decodes,
             d.constructor,
         );
@@ -116,10 +137,14 @@ impl StructStrategy for DynamicStrategy {
                 type View = #view_name #ty_generics;
                 #[inline(always)] fn cardinality(spec: &Self::Spec) -> ::core::primitive::usize { #card_expr }
                 #[inline(always)] fn index_with(&self, spec: &Self::Spec) -> ::core::primitive::usize { #index_expr }
-                #[inline(always)] fn to_view_with(&self, spec: &Self::Spec) -> Self::View { #to_view_inst }
-                #[inline(always)] fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self { #from_view_inst }
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                fn from_index_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::cardinality(spec),
+                        "DynStrideIndex::from_index_with: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::cardinality(spec)
+                    );
                     let mut state = index;
                     #(#decodes)*
                     #constructor
@@ -148,19 +173,31 @@ impl StructStrategy for DynamicStrategy {
             #vis struct #spec_name;
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
             #vis struct #view_name;
-            impl #krate::StrideView for #view_name {
+            impl #impl_generics #krate::StrideView for #view_name #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = #spec_name #ty_generics;
+                #[inline(always)] fn from_item(_: &Self::Item, _: Self::Spec) -> Self { #view_name }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize, _: Self::Spec) -> Self {
+                    ::core::debug_assert!(index < 1, "StrideView::from_index: index {} out of bounds for cardinality 1", index);
+                    #view_name
+                }
+                #[inline(always)] fn spec(&self) -> Self::Spec { #spec_name }
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..1 }
-                #[inline(always)] fn set_unchecked(&mut self, _val: ::core::primitive::usize) {}
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    ::core::debug_assert!(val < 1, "StrideView::set: index {} out of bounds for cardinality 1", val);
+                }
+                #[inline(always)] fn item(&self) -> Self::Item { #name }
             }
             impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
                 type Spec = #spec_name #ty_generics;
                 type View = #view_name #ty_generics;
                 #[inline(always)] fn cardinality(_: &Self::Spec) -> ::core::primitive::usize { 1 }
                 #[inline(always)] fn index_with(&self, _: &Self::Spec) -> ::core::primitive::usize { 0 }
-                #[inline(always)] fn from_index_unchecked_with(_: ::core::primitive::usize, _: &Self::Spec) -> Self { Self }
-                #[inline(always)] fn to_view_with(&self, _: &Self::Spec) -> Self::View { #view_name }
-                #[inline(always)] fn from_view_with(_: Self::View, _: &Self::Spec) -> Self { Self }
+                #[inline(always)] fn from_index_with(index: ::core::primitive::usize, _: &Self::Spec) -> Self {
+                    ::core::debug_assert!(index < 1, "DynStrideIndex::from_index_with: index {} out of bounds for cardinality 1", index);
+                    Self
+                }
             }
         }
     }
@@ -324,8 +361,9 @@ impl EnumStrategy for DynamicStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
+                let ty = &f.ty;
                 let spec_acc = get_spec_access(f);
-                f.init_token(quote!(#krate::DynStrideIndex::to_view_with(#val_id, #spec_acc)))
+                f.init_token(quote!(<<#ty as #krate::DynStrideIndex>::View as #krate::StrideView>::from_item(#val_id, *#spec_acc)))
             })
             .chain([
                 if container.is_named() {
@@ -334,9 +372,9 @@ impl EnumStrategy for DynamicStrategy {
                     quote!(#offset)
                 },
                 if container.is_named() {
-                    quote!(__total: <Self as #krate::DynStrideIndex>::cardinality(spec))
+                    quote!(__total: <#name #ty_generics as #krate::DynStrideIndex>::cardinality(spec))
                 } else {
-                    quote!(<Self as #krate::DynStrideIndex>::cardinality(spec))
+                    quote!(<#name #ty_generics as #krate::DynStrideIndex>::cardinality(spec))
                 },
                 if container.is_named() {
                     quote!(__spec: *spec)
@@ -352,8 +390,7 @@ impl EnumStrategy for DynamicStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                let spec_acc = get_spec_access(f);
-                f.init_token(quote!(#krate::DynStrideIndex::from_view_with(#val_id, #spec_acc)))
+                f.init_token(quote!(#krate::StrideView::item(#val_id)))
             })
             .collect();
         let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);
@@ -457,21 +494,40 @@ impl EnumStrategy for DynamicStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let (view_index_arms, view_range_arms, view_spec_arms) = (
+        let spec_name = format_ident!("{}Spec", name);
+        let (view_index_arms, view_range_arms, view_spec_arms, to_view_arms, from_view_arms) = (
             &col.view_index_arms,
             &col.view_range_arms,
             &col.view_spec_arms,
+            &col.to_view_arms,
+            &col.from_view_arms,
         );
 
         quote! {
             impl #impl_generics #krate::StrideView for #view_name #ty_generics #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = #spec_name #ty_generics;
+                #[inline(always)]
+                #[allow(unused_variables)]
+                fn from_item(item: &Self::Item, spec: Self::Spec) -> Self {
+                    let spec = &spec;
+                    match item { #(#to_view_arms,)* }
+                }
+                #[inline(always)]
+                fn from_index(index: ::core::primitive::usize, spec: Self::Spec) -> Self {
+                    Self::from_item(
+                        &<#name #ty_generics as #krate::DynStrideIndex>::from_index_with(index, &spec),
+                        spec,
+                    )
+                }
+                #[inline(always)] fn spec(&self) -> Self::Spec { match self { #(#view_spec_arms,)* } }
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#view_index_arms,)* } }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { match self { #(#view_range_arms,)* } }
-                #[inline(always)] fn set_unchecked(&mut self, val: ::core::primitive::usize) {
-                    let spec = match self { #(#view_spec_arms,)* };
-                    *self = <#name #ty_generics as #krate::DynStrideIndex>::from_index_unchecked_with(val, &spec)
-                        .to_view_with(&spec);
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    let spec = self.spec();
+                    *self = Self::from_index(val, spec);
                 }
+                #[inline(always)] fn item(&self) -> Self::Item { match self { #(#from_view_arms,)* } }
             }
         }
     }
@@ -491,12 +547,7 @@ impl EnumStrategy for DynamicStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let (index_arms, to_view_arms, from_view_arms, from_index_branches) = (
-            &col.index_arms,
-            &col.to_view_arms,
-            &col.from_view_arms,
-            &col.from_index_branches,
-        );
+        let (index_arms, from_index_branches) = (&col.index_arms, &col.from_index_branches);
 
         quote! {
             impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
@@ -508,12 +559,14 @@ impl EnumStrategy for DynamicStrategy {
                 #[inline(always)]
                 #[allow(unused_variables)]
                 fn index_with(&self, spec: &Self::Spec) -> ::core::primitive::usize { match self { #(#index_arms,)* } }
-                #[inline(always)] fn to_view_with(&self, spec: &Self::Spec) -> Self::View { match self { #(#to_view_arms,)* } }
-                #[inline(always)]
-                #[allow(unused_variables)]
-                fn from_view_with(view: Self::View, spec: &Self::Spec) -> Self { match view { #(#from_view_arms,)* } }
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                fn from_index_with(index: ::core::primitive::usize, spec: &Self::Spec) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::cardinality(spec),
+                        "DynStrideIndex::from_index_with: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::cardinality(spec)
+                    );
                     let mut state = index;
                     #(#from_index_branches)*
                     unreachable!()

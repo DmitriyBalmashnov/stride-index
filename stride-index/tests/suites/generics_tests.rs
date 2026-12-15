@@ -26,7 +26,7 @@ fn test_generic_static_struct_invariants() {
     assert_eq!(TestPair::CARDINALITY, 12);
 
     for i in 0..TestPair::CARDINALITY {
-        let sa = TestPair::from_index(i).unwrap();
+        let sa = TestPair::from_index(i);
         let view = sa.to_view();
 
         // 1. Index parity
@@ -34,12 +34,12 @@ fn test_generic_static_struct_invariants() {
         assert_eq!(view.index(), i);
 
         // 2. Round-trip view reconstruction
-        assert_eq!(TestPair::from_view(view), sa);
+        assert_eq!(view.item(), sa);
 
         // 3. Round-trip index reconstruction
-        assert_eq!(TestPair::from_index(sa.index()).unwrap(), sa);
+        assert_eq!(TestPair::from_index(sa.index()), sa);
     }
-    assert!(TestPair::from_index(TestPair::CARDINALITY).is_err());
+    assert!(TestPair::try_from_index(TestPair::CARDINALITY).is_err());
 }
 
 #[test]
@@ -48,14 +48,14 @@ fn test_generic_static_tuple_invariants() {
     assert_eq!(TestTuple::CARDINALITY, 12);
 
     for i in 0..TestTuple::CARDINALITY {
-        let pair = TestTuple::from_index(i).unwrap();
+        let pair = TestTuple::from_index(i);
         let view = pair.to_view();
 
         assert_eq!(pair.index(), i);
         assert_eq!(view.index(), i);
-        assert_eq!(TestTuple::from_view(view), pair);
+        assert_eq!(view.item(), pair);
     }
-    assert!(TestTuple::from_index(TestTuple::CARDINALITY).is_err());
+    assert!(TestTuple::try_from_index(TestTuple::CARDINALITY).is_err());
 }
 
 // =========================================================================
@@ -83,7 +83,7 @@ fn test_generic_dynamic_struct_invariants() {
     assert_eq!(card, 44); // 11 * 4
 
     for i in 0..card {
-        let sa = DynStateAction::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec).unwrap();
+        let sa = DynStateAction::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec);
         let view = sa.to_view_with(&spec);
 
         // 1. Dynamic index parity
@@ -91,22 +91,20 @@ fn test_generic_dynamic_struct_invariants() {
         assert_eq!(view.index(), i);
 
         // 2. Round-trip view reconstruction
-        assert_eq!(
-            DynStateAction::<DynBoundedI32, DynBoundedI32>::from_view_with(view, &spec),
-            sa
-        );
+        assert_eq!(view.item(), sa);
 
         // 3. Round-trip index reconstruction
         assert_eq!(
             DynStateAction::<DynBoundedI32, DynBoundedI32>::from_index_with(
                 sa.index_with(&spec),
                 &spec
-            )
-            .unwrap(),
+            ),
             sa
         );
     }
-    assert!(DynStateAction::<DynBoundedI32, DynBoundedI32>::from_index_with(card, &spec).is_err());
+    assert!(
+        DynStateAction::<DynBoundedI32, DynBoundedI32>::try_from_index_with(card, &spec).is_err()
+    );
 }
 
 #[test]
@@ -122,17 +120,14 @@ fn test_generic_dynamic_tuple_invariants() {
     assert_eq!(card, 15); // 3 * 5
 
     for i in 0..card {
-        let pair = DynTuplePair::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec).unwrap();
+        let pair = DynTuplePair::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec);
         let view = pair.to_view_with(&spec);
 
         assert_eq!(pair.index_with(&spec), i);
         assert_eq!(view.index(), i);
-        assert_eq!(
-            DynTuplePair::<DynBoundedI32, DynBoundedI32>::from_view_with(view, &spec),
-            pair
-        );
+        assert_eq!(view.item(), pair);
     }
-    assert!(DynTuplePair::<DynBoundedI32, DynBoundedI32>::from_index_with(card, &spec).is_err());
+    assert!(DynTuplePair::<DynBoundedI32, DynBoundedI32>::try_from_index_with(card, &spec).is_err());
 }
 
 // =========================================================================

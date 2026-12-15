@@ -29,7 +29,7 @@ fn test_static_view_sweep() {
     // 2. Perform a sweep over the step range directly on the view
     let mut visited_indices = Vec::new();
     for step_idx in view.step.range() {
-        view.step.set(step_idx).unwrap();
+        view.step.set(step_idx);
         visited_indices.push(view.index());
     }
 
@@ -37,7 +37,7 @@ fn test_static_view_sweep() {
     assert_eq!(visited_indices, vec![10, 11, 12, 13, 14]);
 
     // 3. Reconstruct back to high-level struct
-    let reconstructed = RobotState::from_view(view);
+    let reconstructed = view.item();
     assert_eq!(reconstructed.step.get(), 4);
 }
 
@@ -67,7 +67,7 @@ fn test_dynamic_view_sweep() {
     // 2. Sweep across y
     let mut visited = Vec::new();
     for y_idx in view.y.range() {
-        view.y.set(y_idx).unwrap();
+        view.y.set(y_idx);
         visited.push(view.index());
     }
 
@@ -75,6 +75,6 @@ fn test_dynamic_view_sweep() {
     assert_eq!(visited, vec![4, 5, 6, 7]);
 
     // 3. Reconstruct back
-    let reconstructed = DynRobotState::from_view_with(view, &spec);
+    let reconstructed = view.item();
     assert_eq!(reconstructed.y.0, 3);
 }

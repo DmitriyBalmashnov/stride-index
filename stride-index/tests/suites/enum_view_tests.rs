@@ -33,7 +33,7 @@ fn test_static_enum_views() {
     assert_eq!(action.index(), 39);
 
     // 2. Reconstruct from view
-    let reconstructed = Action::from_view(view);
+    let reconstructed = view.item();
     assert_eq!(action, reconstructed);
 }
 
@@ -62,19 +62,16 @@ fn test_dynamic_enum_views() {
     assert_eq!(action.index_with(&spec), 3);
 
     // 4. Reconstruct from view
-    let reconstructed = DynAction::from_view_with(view, &spec);
+    let reconstructed = view.item();
     assert_eq!(action, reconstructed);
 
     // 5. Full round-trip test from index 0 to 5
+    assert_eq!(DynAction::from_index_with(0, &spec), DynAction::Idle);
     assert_eq!(
-        DynAction::from_index_with(0, &spec).unwrap(),
-        DynAction::Idle
-    );
-    assert_eq!(
-        DynAction::from_index_with(3, &spec).unwrap(),
+        DynAction::from_index_with(3, &spec),
         DynAction::Move(DynBoundedI32(2))
     );
-    assert!(DynAction::from_index_with(6, &spec).is_err());
+    assert!(DynAction::try_from_index_with(6, &spec).is_err());
     assert_eq!(
         DynAction::from_index_clamped_with(100, &spec),
         DynAction::Move(DynBoundedI32(4))

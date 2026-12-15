@@ -81,7 +81,7 @@ impl EnumDeriveCollector {
             self.to_view_arms.push(quote! {
                 #val_pat => #view_name::#var_ident {
                     __offset: #offset,
-                    __total: <Self as #krate::DynStrideIndex>::cardinality(spec),
+                    __total: <#name #ty_generics as #krate::DynStrideIndex>::cardinality(spec),
                     __spec: *spec,
                 }
             });
@@ -259,7 +259,7 @@ pub fn generate_view_mixed_radix(
         #(
             let field_size = #krate::StrideView::size(#rev_mut);
             if field_size > 0 {
-                #krate::StrideView::set_unchecked(#rev_mut, state % field_size);
+                #krate::StrideView::set(#rev_mut, state % field_size);
                 state /= field_size;
             }
         )*
