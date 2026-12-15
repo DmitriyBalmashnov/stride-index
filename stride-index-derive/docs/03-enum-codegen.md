@@ -27,17 +27,17 @@
 - `pub enum ActionView` mirrors `Action` 1:1 with `BoundedView<FieldTy>` fields and **no hidden fields**.
 - `index(&self)` matches the variant and adds the compile-time offset + `generate_static_view_horner_fold`.
 - `range(&self)` returns `0..#total_cardinality`.
-- `set_unchecked(&mut self, val)`:
+- `set(&mut self, val)`:
   ```rust
-  *self = <Action as StrideIndex>::from_index_unchecked(val).to_view();
+  *self = Self::from_index(val, ());
   ```
 
 ### Dynamic Enums (`DynamicStrategy`)
-Unlike dynamic structs (where every field is fixed and carries its own cardinality), a dynamic enum's `set_unchecked(val)` can **transition from Variant A to Variant B**. To know Variant B's field specs and total offset/cardinality, every variant of `{Enum}View` embeds three hidden metadata fields:
+Unlike dynamic structs (where every field is fixed and carries its own cardinality), a dynamic enum's `set(val)` can **transition from Variant A to Variant B**. To know Variant B's field specs and total offset/cardinality, every variant of `{Enum}View` embeds three hidden metadata fields:
 
 - `__offset: usize` — this variant's starting offset in `0..total` (O(1) `index()`)
 - `__total: usize` — cached total enum cardinality (O(1) `range()` / `size()`)
-- `__spec: {Enum}Spec` — full enum spec (enables cross-variant `set_unchecked()`)
+- `__spec: {Enum}Spec` — full enum spec (enables cross-variant `set()`)
 
 *(Because Rust sizes an enum to its largest variant, embedding `__spec` in each variant does not multiply its memory footprint by the number of variants.)*
 
@@ -77,11 +77,10 @@ pub enum DynActionView {
 `StrideView` implementation:
 - `index(&self)`: matches variant, returns `*__offset` (unit) or `*__offset + mixed_radix_horner(fields)` (composite).
 - `range(&self)`: matches variant, returns `0..*__total`.
-- `set_unchecked(&mut self, val)`: mirrors `StaticStrategy` exactly by extracting `spec` via `view_spec_arms`:
+- `set(&mut self, val)`: mirrors `StaticStrategy` exactly by extracting `spec` via `view_spec_arms`:
   ```rust
-  let spec = match self { /* extract *__spec per variant */ };
-  *self = <DynAction as DynStrideIndex>::from_index_unchecked_with(val, &spec)
-      .to_view_with(&spec);
+  let spec = self.spec();
+  *self = Self::from_index(val, spec);
   ```
 
 ---

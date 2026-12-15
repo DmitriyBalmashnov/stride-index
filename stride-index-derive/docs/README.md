@@ -24,7 +24,7 @@ Stage 2: Strategy Expansion (strategy/{mod,static_impl,dynamic_impl}.rs)
           ▼
 Stage 3: Math & Trait Helpers (codegen.rs)
    • Horner-fold index & cardinality expressions (checked arithmetic)
-   • Mixed-radix StrideView index/range/set_unchecked generation
+   • Mixed-radix StrideView index/range/set generation
    • Reverse-order decode steps (static_decode_step / dynamic_decode_step)
    • Manual Copy/Clone/Debug/PartialEq/Eq/Hash boilerplate
           │

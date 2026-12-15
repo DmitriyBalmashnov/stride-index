@@ -21,8 +21,8 @@
 6. **Emit `StrideView` (Shared Mixed-Radix)**: Uses `generate_view_mixed_radix` (`codegen.rs`) for both static and dynamic structs:
    - `index(&self)`: Horner fold `acc = acc.checked_mul(field.size()) + field.index()`
    - `range(&self)`: `0..product(field.size())`
-   - `set_unchecked(&mut self, val)`: reverse pass over fields doing `field.set_unchecked(state % size); state /= size;`
-7. **Emit `StrideIndex` / `DynStrideIndex`**: `strategy.trait_impl` emits `cardinality` / `CARDINALITY`, `index` / `index_with` (via `generate_horner_fold`), `to_view*`, `from_view*`, and `from_index_unchecked*`.
+   - `set(&mut self, val)`: reverse pass over fields doing `field.set(state % size); state /= size;`
+7. **Emit `StrideIndex` / `DynStrideIndex`**: `strategy.trait_impl` emits `cardinality` / `CARDINALITY`, `index` / `index_with` (via `generate_horner_fold`), and `from_index` / `from_index_with`.
 
 ---
 
@@ -33,7 +33,7 @@
 | `Spec` type | None | `struct {}Spec` (+ `_marker` if generic) |
 | `View` field type | `BoundedView<FieldTy>` | `<FieldTy as DynStrideIndex>::View` |
 | Cardinality | `const CARDINALITY: usize` | `fn cardinality(spec: &Self::Spec) -> usize` |
-| `StrideView::set_unchecked` | In-place mixed-radix over fields | In-place mixed-radix over fields (each field view carries its own `size()`) |
+| `StrideView::set` | In-place mixed-radix over fields | In-place mixed-radix over fields (each field view carries its own `size()`) |
 | `PhantomData` on `View` | Not needed (`BoundedView<T>` uses `T`) | Added when generic |
 
 ---
@@ -51,5 +51,5 @@ pub struct DynPos {
 Generated items:
 - `pub struct DynPosSpec { pub x: <DynBoundedI32 as DynStrideIndex>::Spec, pub y: ... }` + `Copy`, `Clone`, `Debug`, `PartialEq`, `Eq`, `Hash`
 - `pub struct DynPosView { pub x: <DynBoundedI32 as DynStrideIndex>::View, pub y: ... }` + `Copy`, `Clone`, `Debug`, `PartialEq`
-- `impl StrideView for DynPosView` (mixed-radix `index`, `range`, `set_unchecked`)
+- `impl StrideView for DynPosView` (mixed-radix `index`, `range`, `set`)
 - `impl DynStrideIndex for DynPos`

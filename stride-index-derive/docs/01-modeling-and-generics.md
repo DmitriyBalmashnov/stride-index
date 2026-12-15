@@ -26,7 +26,7 @@ Each `FieldBinding` stores:
 - `index`: positional index (`0, 1, ...`)
 - `ident`: `Some(ident)` for named fields, `None` for tuple fields
 - `ty`: field type
-- `val_id`: hygiene-friendly binding name (`_val_<name>` or `_val_<index>`) used in match patterns and `from_index_unchecked*` decode locals
+- `val_id`: hygiene-friendly binding name (`_val_<name>` or `_val_<index>`) used in match patterns and `from_index*` decode locals
 
 Helper methods hide named-vs-tuple syntax differences across `struct_gen`, `enum_gen`, and `strategy`:
 - `accessor()` → `field_name` or `0`

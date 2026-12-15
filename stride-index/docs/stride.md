@@ -4,8 +4,11 @@ Use [`StrideIndex`] when every dimension's cardinality is known at compile time.
 
 ## Traits
 
-- [`StrideIndex`]: maps a structured type to and from a contiguous `0..CARDINALITY` index range (`index`, `from_index`, `from_index_unchecked`, `from_index_clamped`, `to_view`, `from_view`).
-- [`StrideView`]: a lightweight, `Copy` view mirroring your struct or enum shape, providing `index()`, `range()`, `size()`, `iter()`, `set()`, `set_unchecked()`, and `set_clamped()`.
+- [`StrideIndex`]: maps a structured type to and from a contiguous `0..CARDINALITY` index range (`index`, `from_index`, `try_from_index`, `from_index_clamped`, `to_view`, `head_view`, `iter`).
+- [`StrideView`]: a self-contained, `Copy` cursor mirroring your struct or enum shape, providing `head()`, `from_item()`, `index()`, `range()`, `size()`, `set()` / `try_set()` / `set_clamped()`, `item()`, `set_item()` / `try_set_item()` / `set_item_clamped()`, `sweep()`, `sweep_range()`, and `sweep_items()`.
+- [`TrailingView`](crate::TrailingView): implemented for derived non-empty struct views, exposing `trailing()` and zero-arg `trailing_range()` for slicing the contiguous (stride-1) last field.
+- [`StaticView`](crate::StaticView): convenience constructors (`static_head()`, `from_static()`, `from_static_index()`) for static views (`Spec = ()`).
+- [`SweepExt`](crate::SweepExt): iterator extension trait allowing `.sweep()`, `.sweep_range()`, and `.sweep_items()` to chain directly across axes.
 
 ## Generated Identifiers
 
@@ -40,14 +43,14 @@ for x in 0..4 {
 assert_eq!(sum, 64);
 ```
 
-When sweeping the whole space, [`StrideView::iter`] yields indices sequentially (`0..N`) — walking in cache order by default without manual nested loops.
+When sweeping the whole space, [`StrideIndex::iter`] yields every value in cache order (`0..N`) without manual nested loops.
 
-## Subviews & `Range` Slicing
+## Subviews, Axis Sweeps & `trailing_range` Slicing
 
-To walk individual dimensions (or narrow a dimension with `Range` ops) without hardcoding bounds or reconstructing the coordinate struct, mutate field subviews in-place using [`StrideView::range`] and [`StrideView::set_unchecked`]:
+To walk interior slices without manual `mut view` or `set` loops, chain [`StrideView::sweep`] / [`StrideView::sweep_range`] (via [`SweepExt`](crate::SweepExt)) over outer axes and slice the contiguous trailing dimension directly with [`TrailingView::trailing_range`](crate::TrailingView::trailing_range):
 
 ```rust
-use stride_index::{StrideIndex, StrideView, primitives::BoundedI32};
+use stride_index::{StaticView, StrideIndex, StrideView, SweepExt, TrailingView, ViewOf, primitives::BoundedI32};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 struct VoxelCoord {
@@ -57,23 +60,14 @@ struct VoxelCoord {
 }
 
 let chunk = [1u8; VoxelCoord::CARDINALITY];
-let mut view = VoxelCoord::from_index(0).unwrap().to_view();
-let mut sum = 0u64;
+let view = ViewOf::<VoxelCoord>::static_head().unwrap();
 
-// Narrow x to the interior sub-range (1..3) via DoubleEndedIterator (no underflow risk):
-let mut x_inner = view.x.range();
-x_inner.next();
-x_inner.next_back();
+let sum: u64 = view
+    .sweep_range(|v| &mut v.x, 1..3)
+    .sweep(|v| &mut v.y)
+    .flat_map(|v| &chunk[v.trailing_range()])
+    .map(|&voxel| voxel as u64)
+    .sum();
 
-for x in x_inner {
-    view.x.set_unchecked(x);
-    for y in view.y.range() {
-        view.y.set_unchecked(y);
-        for z in view.z.range() {
-            view.z.set_unchecked(z);
-            sum += chunk[view.index()] as u64; // sequential, cache-friendly
-        }
-    }
-}
 assert_eq!(sum, 32); // 2 * 4 * 4
 ```

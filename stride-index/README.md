@@ -25,8 +25,8 @@ let max_coords = (
 // With stride-index:
 let coord = some_coord();
 let value = data[coord.index()];
-let max_coords = Coord::from_index(max_idx)?;
-// (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)?` when bounds are only known at runtime)
+let max_coords = Coord::from_index(max_idx);
+// (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)` when bounds are only known at runtime)
 ```
 
 ---
@@ -71,7 +71,7 @@ assert_eq!(delta.index(), 1); // -1 -> 0, 0 -> 1, 1 -> 2
 ```rust
 use stride_index::{StrideIndex, BoundedUsize};
 
-let slot = BoundedUsize::<4>::new(2).unwrap();
+let slot = BoundedUsize::<4>::new(2);
 assert_eq!(BoundedUsize::<4>::CARDINALITY, 4);
 assert_eq!(slot.index(), 2);
 ```
@@ -134,29 +134,28 @@ pub struct StateAction<S: StrideIndex, A: StrideIndex> {
 }
 ```
 
-### 5. Inspect and mutate fields with generated `*View` types
+### 5. Inspect and mutate fields with generated `*View` cursors
 
-Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as `ViewOf<T>`) in the same module, implementing `StrideView`. For structs, it mirrors every field with that field's own view, letting you inspect or sweep individual dimensions in-place without reconstructing the whole value:
+Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as `ViewOf<T>`) in the same module, implementing `StrideView`. Each view is a self-contained cursor supporting both index-space (`set`, `index`, `range`) and domain-space (`set_item`, `item`) operations on individual fields or the whole container:
 
 ```rust
 let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
 
 // `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
-let mut view: StateView = state.to_view();
+let mut view: StateView = ViewOf::<State>::from_static(&state);
 assert_eq!(view.x.range(), 0..10);
 
-// Mutate a field by its `0..CARDINALITY` index (not its domain value),
-// or from a typed domain value via `.index()`:
-view.x.set(5).unwrap();
-view.facing.set_unchecked(Facing::East.index());
-assert_eq!(State::from_view(view).x, BoundedI32::from(5));
-assert_eq!(State::from_view(view).facing, Facing::East);
-assert_eq!(view.index(), State::from_view(view).index());
+// Mutate a field by flat index (`set`) or directly by domain value (`set_item`):
+view.x.set(5);
+view.facing.set_item(&Facing::East);
+assert_eq!(view.x.item(), BoundedI32::from(5));
+assert_eq!(view.facing.item(), Facing::East);
+assert_eq!(view.index(), view.item().index());
 ```
 
 ### 6. Put it all together
 
-Now allocate a single flat table for the entire `State × Action` space, index directly with `.index()`, and sweep all actions for a fixed state in-place through the generated view's `range()` and `set_unchecked()`:
+Now allocate a single flat table for the entire `State × Action` space, position a cursor at `state`, and slice all 14 contiguous action Q-values directly via `trailing_range()`:
 
 ```rust
 type QKey = StateAction<State, Action>;
@@ -165,18 +164,18 @@ assert_eq!(QKey::CARDINALITY, 28_000);
 let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
 
 let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
-let target = Action::Cast(BoundedUsize::new(2).unwrap());
+let target = Action::Cast(BoundedUsize::new(2));
 q_table[QKey { state, action: target }.index()] = 1.0;
 
-// Fix `state` and sweep all 14 actions in-place via the generated `StateActionView`:
-let mut view: StateActionView<State, Action> = QKey { state, action: Action::Wait }.to_view();
-let best_action = view.action.range()
-    .map(|a| {
-        view.action.set_unchecked(a);
-        (a, q_table[view.index()])
-    })
+// Position a cursor at `state` and slice all 14 contiguous actions directly:
+let mut view = ViewOf::<QKey>::static_head().unwrap();
+view.state.set_item(&state);
+
+let best_action = q_table[view.trailing_range()]
+    .iter()
+    .enumerate()
     .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
-    .map(|(a, _)| Action::from_index_unchecked(a))
+    .map(|(a, _)| Action::from_index(a))
     .unwrap();
 
 assert_eq!(best_action, target);
@@ -204,7 +203,7 @@ API documentation and module guides are published on [docs.rs/stride-index](http
 
 Runnable examples (`cargo run --example <name>`):
 - [`state_action`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/state_action.rs) — generic `StateAction<S, A>` + nested `State` + payload `Action` enum
-- [`voxel_grid`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/voxel_grid.rs) — 3D voxel chunk + interior subview slice via `range()` and `set_unchecked`
+- [`voxel_grid`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/voxel_grid.rs) — 3D voxel chunk + interior subview slice via `sweep_range()` and `trailing_range()`
 - [`cartpole`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/cartpole.rs) — discretized continuous RL state with `binned_f64!`
 - [`dynamic_grid`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/dynamic_grid.rs) — runtime-sized bounds with `DynStrideIndex`
 
