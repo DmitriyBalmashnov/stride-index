@@ -36,6 +36,7 @@ jobs:
           cargo run -p stride-index --example voxel_grid
           cargo run -p stride-index --example cartpole
           cargo run -p stride-index --example dynamic_grid
+          cargo run -p stride-index --example racetrack_argmax
 
       - name: Check no_std (no-default-features + serde)
         run: cargo check -p stride-index --no-default-features --features serde
@@ -45,3 +46,20 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --all-features
+
+  rust-analyzer:
+    name: rust-analyzer Diagnostics (advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-analyzer
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run rust-analyzer diagnostics
+        run: rust-analyzer diagnostics .
