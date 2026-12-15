@@ -22,7 +22,7 @@ fn main() {
     };
 
     let flat_idx = state.index();
-    let decoded = CartPoleState::from_index(flat_idx).unwrap();
+    let decoded = CartPoleState::from_index(flat_idx);
     assert_eq!(decoded.index(), flat_idx);
 
     println!(

@@ -1,6 +1,8 @@
-//! 3D Voxel chunk indexing + interior subview traversal using `range()` and `set_unchecked`.
+//! 3D Voxel chunk indexing + interior subview traversal using `sweep`, `sweep_range`, and `trailing_range`.
 
-use stride_index::{StrideIndex, StrideView, primitives::BoundedI32};
+use stride_index::{
+    StaticView, StrideIndex, StrideView, SweepExt, TrailingView, ViewOf, primitives::BoundedI32,
+};
 
 // 16 x 32 x 16 voxel chunk (8,192 blocks)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, StrideIndex)]
@@ -28,27 +30,16 @@ fn main() {
 
     chunk[coord.index()] = BlockType::Stone;
     assert_eq!(chunk[coord.index()], BlockType::Stone);
-    assert_eq!(VoxelCoord::from_index(coord.index()).unwrap(), coord);
+    assert_eq!(VoxelCoord::from_index(coord.index()), coord);
 
-    // Walk only the interior x-slice (1..15) in cache order without hardcoding bounds:
-    let mut view = VoxelCoord::from_index(0).unwrap().to_view();
-    let mut x_inner = view.x.range();
-    x_inner.next();
-    x_inner.next_back();
-
-    let mut stone_count = 0usize;
-    for x in x_inner {
-        view.x.set_unchecked(x);
-        for y in view.y.range() {
-            view.y.set_unchecked(y);
-            for z in view.z.range() {
-                view.z.set_unchecked(z);
-                if chunk[view.index()] == BlockType::Stone {
-                    stone_count += 1;
-                }
-            }
-        }
-    }
+    // Walk only the interior x-slice (1..15) in cache order — no `mut view`, no manual `set`:
+    let view = ViewOf::<VoxelCoord>::static_head().unwrap();
+    let stone_count = view
+        .sweep_range(|v| &mut v.x, 1..15)
+        .sweep(|v| &mut v.y)
+        .flat_map(|v| &chunk[v.trailing_range()])
+        .filter(|&&block| block == BlockType::Stone)
+        .count();
 
     assert_eq!(stone_count, 1);
     println!(
