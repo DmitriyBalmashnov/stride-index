@@ -53,11 +53,15 @@ struct StateAction<S: DynStrideIndex, A: DynStrideIndex> {
     action: A,
 }
 
+// Type-aliased so rust-analyzer doesn't lower negative const generics re-emitted by
+// `#[derive(DynStrideIndex)]` to `0` (false-positive E0308; rustc is unaffected).
+type StepDelta = BoundedI32<-1, 1>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DynStrideIndex)]
 enum DynEvent {
     Idle,
     MoveTo(GridPos),
-    Step { pos: GridPos, dx: BoundedI32<-1, 1> },
+    Step { pos: GridPos, dx: StepDelta },
 }
 
 // ---------------------------------------------------------------------------

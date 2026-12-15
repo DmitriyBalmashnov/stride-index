@@ -28,10 +28,13 @@ impl StructStrategy for StaticStrategy {
             // Field type is directly FlatView<#ty> — projection-free & 1-usize!
             view_field_def: f.def_token(vis, view_field_ty.clone()),
             view_field_ty,
-            from_item_init: f.init_token(
-                quote!(#krate::StrideView::from_item(&item.#acc, ())),
-            ),
-            item_init: f.init_token(quote!(#krate::StrideView::item(&self.#acc))),
+            // Bridge through `usize` rather than `StrideView::from_item`/`item` so rust-analyzer's
+            // proc-macro negative const-generic lowering bug (e.g. `BoundedI32<-1, 1>` -> `<0, 1>`)
+            // does not cause false-positive E0308 mismatches inside the derive expansion.
+            from_item_init: f.init_token(quote!(#krate::FlatView::new_clamped(
+                #krate::StrideIndex::index(&item.#acc)
+            ))),
+            item_init: f.init_token(quote!(#krate::StrideIndex::from_index(self.#acc.get()))),
             spec_from_view_init: None,
             decode_step: field_decode_step(&f.ty, &f.val_id, None),
             read_accessor: quote!(&self.#acc),
@@ -265,7 +268,9 @@ impl EnumStrategy for StaticStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(quote!(#krate::StrideView::from_item(#val_id, ())))
+                f.init_token(quote!(#krate::FlatView::new_clamped(
+                    #krate::StrideIndex::index(#val_id)
+                )))
             })
             .collect();
         let to_v_inst = container.wrap_instantiation(&quote!(#view_name::#var_ident), &to_v_inits);
@@ -275,7 +280,7 @@ impl EnumStrategy for StaticStrategy {
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(quote!(#krate::StrideView::item(#val_id)))
+                f.init_token(quote!(#krate::StrideIndex::from_index(#val_id.get())))
             })
             .collect();
         let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);

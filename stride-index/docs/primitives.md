@@ -53,6 +53,14 @@ let decoded = CartPoleState::from_index(flat_idx);
 assert_eq!(decoded.index(), flat_idx);
 ```
 
+## IDE / `rust-analyzer` Note: Negative Const Generics
+
+`rustc` and `cargo` handle negative const-generic bounds such as `BoundedI32<-1, 1>` without issue. However, `rust-analyzer` currently has an upstream limitation where negative const-generic arguments re-emitted inside proc-macro expansions are lowered to `0` (e.g., `FlatView<BoundedI32<-1, 1>>` is analyzed as `FlatView<BoundedI32<0, 1>>`).
+
+- **`#[derive(StrideIndex)]`:** The derive bridges through `usize` internally so the macro expansion itself does not emit false-positive `E0308` errors in `rust-analyzer`.
+- **Remaining IDE false positives:** Calling typed view helpers (`view.dx.item()`, `view.dx.set_item(...)`) on a derived view field whose type was written inline with a negative bound, or embedding a negative `BoundedI32` directly inside `#[derive(DynStrideIndex)]`, may still show a false-positive `E0308` (`expected BoundedI32<-1, 1>, found BoundedI32<0, 1>`) in `rust-analyzer`.
+- **Mitigation:** Put the negative-bound type behind a type alias (e.g., `type Accel = BoundedI32<-1, 1>;`) and use the alias as the field type. Because the derive macro only re-emits the alias identifier, `rust-analyzer` resolves the negative const generic from user code cleanly.
+
 ## Implementing Custom Primitives
 
 Need a custom leaf primitive (e.g., a domain bitfield, non-uniform float bins, or an external newtype)? See [`custom_primitives`] for full manual [`StrideIndex`](crate::StrideIndex) and [`DynStrideIndex`](crate::DynStrideIndex) examples using [`FlatView<Self>`](crate::FlatView).

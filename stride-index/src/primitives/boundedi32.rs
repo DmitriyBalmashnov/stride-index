@@ -14,7 +14,31 @@ const fn clamp_i32(val: i32, min: i32, max: i32) -> i32 {
     }
 }
 
-/// Statically bounded i32 with clean inline const generics.
+/// Statically bounded `i32` with inline const-generic bounds (`MIN..=MAX`).
+///
+/// # IDE / `rust-analyzer` Note
+///
+/// Current versions of `rust-analyzer` have an upstream limitation where negative const-generic
+/// arguments re-emitted by proc-macros (such as `#[derive(StrideIndex)]` or
+/// `#[derive(DynStrideIndex)]`) are lowered to `0` (e.g., `BoundedI32<-1, 1>` appears as
+/// `BoundedI32<0, 1>` inside generated view types). `rustc` and `cargo check` are unaffected.
+///
+/// `#[derive(StrideIndex)]` avoids triggering false-positive `E0308` diagnostics on the derive
+/// itself, but calling typed view methods like `view.dx.set_item(...)` or embedding a negative
+/// `BoundedI32` inside `#[derive(DynStrideIndex)]` can still surface false positives in
+/// `rust-analyzer`. If you hit this, place the negative-bound type behind a type alias:
+///
+/// ```rust
+/// use stride_index::{StrideIndex, primitives::BoundedI32};
+///
+/// type Accel = BoundedI32<-1, 1>;
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+/// struct Action {
+///     ax: Accel,
+///     ay: Accel,
+/// }
+/// ```
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
