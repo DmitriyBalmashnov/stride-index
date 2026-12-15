@@ -524,3 +524,39 @@ fn trailing_view_empty_prefix_or_empty_trailing_returns_empty_range() {
     assert!(v_empty_trailing.is_empty());
     assert_eq!(v_empty_trailing.trailing_range(), 0..0);
 }
+
+#[test]
+fn sweep_ext_trailing_ranges_and_trailing_slices() {
+    let root = ViewOf::<Grid3D>::static_head().unwrap();
+    let mut table = vec![0usize; Grid3D::CARDINALITY];
+
+    // Use `trailing_ranges()` to mutate each row for x = 1..3, y = 0..2
+    let mut row_id = 1;
+    for r in root
+        .sweep_range(|v| &mut v.x, 1..3)
+        .sweep_range(|v| &mut v.y, 0..2)
+        .trailing_ranges()
+    {
+        assert_eq!(r.len(), 2); // z cardinality = 2
+        table[r].fill(row_id);
+        row_id += 1;
+    }
+
+    // Use `trailing_slices()` for row-wise sums
+    let row_sums: Vec<usize> = root
+        .sweep_range(|v| &mut v.x, 1..3)
+        .sweep_range(|v| &mut v.y, 0..2)
+        .trailing_slices(&table)
+        .map(|slice| slice.iter().sum())
+        .collect();
+    assert_eq!(row_sums, vec![2, 4, 6, 8]);
+
+    // Use `trailing_slices().flatten()` for flat element-wise reduction
+    let total: usize = root
+        .sweep_range(|v| &mut v.x, 1..3)
+        .sweep_range(|v| &mut v.y, 0..2)
+        .trailing_slices(&table)
+        .flatten()
+        .sum();
+    assert_eq!(total, 20);
+}

@@ -260,6 +260,31 @@ pub trait SweepExt<V: StrideView>: Iterator<Item = V> + Sized {
     ) -> impl Iterator<Item = V> {
         self.flat_map(move |v| v.sweep_items(axis, bounds.clone()))
     }
+
+    /// Yields the contiguous [`trailing_range`](TrailingView::trailing_range) for every view
+    /// yielded by `self`.
+    ///
+    /// Useful for mutable slice loops (`for r in view.sweep(...).trailing_ranges() { data[r].fill(0); }`).
+    #[inline(always)]
+    fn trailing_ranges(self) -> impl Iterator<Item = Range<usize>>
+    where
+        V: TrailingView,
+    {
+        self.map(|v| v.trailing_range())
+    }
+
+    /// Yields the contiguous trailing slice `&data[v.trailing_range()]` for every view
+    /// yielded by `self`.
+    ///
+    /// Pair with [`.flatten()`](Iterator::flatten) for element-wise reductions, or map over
+    /// each slice directly for row-wise operations (e.g. per-state `argmax`).
+    #[inline(always)]
+    fn trailing_slices<'a, T>(self, data: &'a [T]) -> impl Iterator<Item = &'a [T]>
+    where
+        V: TrailingView,
+    {
+        self.map(|v| &data[v.trailing_range()])
+    }
 }
 
 impl<V: StrideView, I: Iterator<Item = V>> SweepExt<V> for I {}
