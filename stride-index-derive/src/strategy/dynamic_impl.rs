@@ -5,8 +5,8 @@ use syn::{Generics, Ident, Visibility};
 use super::{EnumStrategy, FieldMapping, StructEmissionData, StructStrategy};
 use crate::codegen::{
     EnumDeriveCollector, emit_struct_debug, emit_struct_hash, emit_struct_partial_eq,
-    emit_variant_debug_arm, emit_variant_eq_arm, field_decode_step, generate_horner_fold,
-    generate_view_mixed_radix, to_snake_case,
+    emit_variant_debug_arm, emit_variant_eq_arm, field_decode_step, generate_cursor_mixed_radix,
+    generate_horner_fold, to_snake_case,
 };
 use crate::model::{
     ContainerFields, FieldBinding, GenericsContext, serde_spec_attrs, stride_index_crate,
@@ -24,16 +24,16 @@ impl StructStrategy for DynamicStrategy {
         let (ty, acc) = (&f.ty, f.accessor());
         let spec_acc = quote!(&spec.#acc);
 
-        let view_field_ty = quote!(<#ty as #krate::DynStrideIndex>::View);
+        let cursor_field_ty = quote!(<#ty as #krate::DynStrideIndex>::Cursor);
         FieldMapping {
             spec_field_def: Some(f.def_token(vis, quote!(<#ty as #krate::DynStrideIndex>::Spec))),
-            view_field_def: f.def_token(vis, view_field_ty.clone()),
-            view_field_ty,
+            cursor_field_def: f.def_token(vis, cursor_field_ty.clone()),
+            cursor_field_ty,
             from_item_init: f.init_token(
-                quote!(<<#ty as #krate::DynStrideIndex>::View as #krate::StrideView>::from_item(&item.#acc, spec.#acc)),
+                quote!(<<#ty as #krate::DynStrideIndex>::Cursor as #krate::StrideCursor>::from_item(&item.#acc, spec.#acc)),
             ),
-            item_init: f.init_token(quote!(#krate::StrideView::item(&self.#acc))),
-            spec_from_view_init: Some(f.init_token(quote!(#krate::StrideView::spec(&self.#acc)))),
+            item_init: f.init_token(quote!(#krate::StrideCursor::item(&self.#acc))),
+            spec_from_cursor_init: Some(f.init_token(quote!(#krate::StrideCursor::spec(&self.#acc)))),
             decode_step: field_decode_step(&f.ty, &f.val_id, Some(&spec_acc)),
             read_accessor: quote!(&self.#acc),
             mut_accessor: quote!(&mut self.#acc),
@@ -87,7 +87,7 @@ impl StructStrategy for DynamicStrategy {
         })
     }
 
-    fn view_generics(
+    fn cursor_generics(
         &self,
         _: usize,
         gen_ctx: &GenericsContext,
@@ -101,19 +101,19 @@ impl StructStrategy for DynamicStrategy {
         )
     }
 
-    fn view_spec_type(&self, spec_name: &Ident, gen_ctx: &GenericsContext) -> TokenStream {
+    fn cursor_spec_type(&self, spec_name: &Ident, gen_ctx: &GenericsContext) -> TokenStream {
         let ty_generics = &gen_ctx.ty_generics;
         quote!(#spec_name #ty_generics)
     }
 
-    fn view_spec_body(
+    fn cursor_spec_body(
         &self,
         spec_name: &Ident,
         gen_ctx: &GenericsContext,
         container: &ContainerFields,
-        spec_from_view_inits: &[TokenStream],
+        spec_from_cursor_inits: &[TokenStream],
     ) -> TokenStream {
-        let inits: Vec<_> = spec_from_view_inits
+        let inits: Vec<_> = spec_from_cursor_inits
             .iter()
             .cloned()
             .chain(gen_ctx.phantom_init(container.is_named()))
@@ -135,7 +135,7 @@ impl StructStrategy for DynamicStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let (spec_name, view_name) = (d.spec_name, d.view_name);
+        let (spec_name, cursor_name) = (d.spec_name, d.cursor_name);
         let (card_expr, index_expr, decodes, constructor) = (
             d.cardinality_expr,
             d.index_expr,
@@ -146,7 +146,7 @@ impl StructStrategy for DynamicStrategy {
         quote! {
             impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
                 type Spec = #spec_name #ty_generics;
-                type View = #view_name #ty_generics;
+                type Cursor = #cursor_name #ty_generics;
                 #[inline(always)] fn cardinality(spec: &Self::Spec) -> ::core::primitive::usize { #card_expr }
                 #[inline(always)] fn index_with(&self, spec: &Self::Spec) -> ::core::primitive::usize { #index_expr }
                 #[allow(unused_mut, unused_variables)]
@@ -173,7 +173,7 @@ impl StructStrategy for DynamicStrategy {
     ) -> TokenStream {
         let krate = stride_index_crate();
         let spec_name = format_ident!("{}Spec", name);
-        let view_name = format_ident!("{}View", name);
+        let cursor_name = format_ident!("{}Cursor", name);
         let (impl_generics, ty_generics, where_clause) = (
             &gen_ctx.impl_generics,
             &gen_ctx.ty_generics,
@@ -187,26 +187,26 @@ impl StructStrategy for DynamicStrategy {
             #serde_attrs
             #vis struct #spec_name;
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
-            #vis struct #view_name;
-            impl #impl_generics #krate::StrideView for #view_name #where_clause {
+            #vis struct #cursor_name;
+            impl #impl_generics #krate::StrideCursor for #cursor_name #where_clause {
                 type Item = #name #ty_generics;
                 type Spec = #spec_name #ty_generics;
-                #[inline(always)] fn from_item(_: &Self::Item, _: Self::Spec) -> Self { #view_name }
+                #[inline(always)] fn from_item(_: &Self::Item, _: Self::Spec) -> Self { #cursor_name }
                 #[inline(always)] fn from_index(index: ::core::primitive::usize, _: Self::Spec) -> Self {
-                    ::core::debug_assert!(index < 1, "StrideView::from_index: index {} out of bounds for cardinality 1", index);
-                    #view_name
+                    ::core::debug_assert!(index < 1, "StrideCursor::from_index: index {} out of bounds for cardinality 1", index);
+                    #cursor_name
                 }
                 #[inline(always)] fn spec(&self) -> Self::Spec { #spec_name }
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..1 }
                 #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
-                    ::core::debug_assert!(val < 1, "StrideView::set: index {} out of bounds for cardinality 1", val);
+                    ::core::debug_assert!(val < 1, "StrideCursor::set: index {} out of bounds for cardinality 1", val);
                 }
                 #[inline(always)] fn item(&self) -> Self::Item { #name }
             }
             impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
                 type Spec = #spec_name #ty_generics;
-                type View = #view_name #ty_generics;
+                type Cursor = #cursor_name #ty_generics;
                 #[inline(always)] fn cardinality(_: &Self::Spec) -> ::core::primitive::usize { 1 }
                 #[inline(always)] fn index_with(&self, _: &Self::Spec) -> ::core::primitive::usize { 0 }
                 #[inline(always)] fn from_index_with(index: ::core::primitive::usize, _: &Self::Spec) -> Self {
@@ -230,7 +230,7 @@ impl StructStrategy for DynamicStrategy {
         gen_ctx.phantom_def_with_attrs(vis, is_named, attrs)
     }
 
-    fn phantom_view_field(
+    fn phantom_cursor_field(
         &self,
         vis: &Visibility,
         gen_ctx: &GenericsContext,
@@ -239,7 +239,7 @@ impl StructStrategy for DynamicStrategy {
         gen_ctx.phantom_def(vis, is_named)
     }
 
-    fn phantom_to_view_init(
+    fn phantom_to_cursor_init(
         &self,
         gen_ctx: &GenericsContext,
         is_named: bool,
@@ -257,12 +257,12 @@ impl EnumStrategy for DynamicStrategy {
         &self,
         col: &mut EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
     ) {
-        col.push_unit_variant(name, view_name, var_ident, container, gen_ctx, true);
+        col.push_unit_variant(name, cursor_name, var_ident, container, gen_ctx, true);
     }
 
     fn push_composite_variant(
@@ -270,7 +270,7 @@ impl EnumStrategy for DynamicStrategy {
         col: &mut EnumDeriveCollector,
         vis: &Visibility,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
@@ -315,11 +315,11 @@ impl EnumStrategy for DynamicStrategy {
                 .push(quote!(pub #var_spec_field: #sub_spec_name));
             col.spec_bound_types.push(quote!(#sub_spec_name));
 
-            let v_fields: Vec<TokenStream> = fields
+            let c_fields: Vec<TokenStream> = fields
                 .iter()
                 .map(|f| {
                     let ty = &f.ty;
-                    f.def_token(&empty_vis, quote!(<#ty as #krate::DynStrideIndex>::View))
+                    f.def_token(&empty_vis, quote!(<#ty as #krate::DynStrideIndex>::Cursor))
                 })
                 .chain([
                     quote!(__offset: ::core::primitive::usize),
@@ -327,8 +327,8 @@ impl EnumStrategy for DynamicStrategy {
                     quote!(__spec: #spec_name #ty_generics),
                 ])
                 .collect();
-            col.view_variants
-                .push(quote!(#var_ident { #(#v_fields),* }));
+            col.cursor_variants
+                .push(quote!(#var_ident { #(#c_fields),* }));
         } else {
             let spec_types: Vec<_> = fields
                 .iter()
@@ -346,11 +346,11 @@ impl EnumStrategy for DynamicStrategy {
                     .push(quote!(pub #var_spec_field: ( #(#spec_types),* )));
             }
 
-            let v_types: Vec<TokenStream> = fields
+            let c_types: Vec<TokenStream> = fields
                 .iter()
                 .map(|f| {
                     let ty = &f.ty;
-                    quote!(<#ty as #krate::DynStrideIndex>::View)
+                    quote!(<#ty as #krate::DynStrideIndex>::Cursor)
                 })
                 .chain([
                     quote!(::core::primitive::usize),
@@ -358,7 +358,7 @@ impl EnumStrategy for DynamicStrategy {
                     quote!(#spec_name #ty_generics),
                 ])
                 .collect();
-            col.view_variants.push(quote!(#var_ident ( #(#v_types),* )));
+            col.cursor_variants.push(quote!(#var_ident ( #(#c_types),* )));
         }
 
         let field_data: Vec<_> = fields
@@ -380,13 +380,13 @@ impl EnumStrategy for DynamicStrategy {
             .push(quote!(#val_pat => #offset + #var_index_expr));
         col.cardinality_terms.push(var_card.clone());
 
-        let to_v_inits: Vec<_> = fields
+        let to_c_inits: Vec<_> = fields
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
                 let ty = &f.ty;
                 let spec_acc = get_spec_access(f);
-                f.init_token(quote!(<<#ty as #krate::DynStrideIndex>::View as #krate::StrideView>::from_item(#val_id, *#spec_acc)))
+                f.init_token(quote!(<<#ty as #krate::DynStrideIndex>::Cursor as #krate::StrideCursor>::from_item(#val_id, *#spec_acc)))
             })
             .chain([
                 if container.is_named() {
@@ -406,53 +406,62 @@ impl EnumStrategy for DynamicStrategy {
                 },
             ])
             .collect();
-        let to_v_inst = container.wrap_instantiation(&quote!(#view_name::#var_ident), &to_v_inits);
-        col.to_view_arms.push(quote!(#val_pat => #to_v_inst));
+        let to_c_inst =
+            container.wrap_instantiation(&quote!(#cursor_name::#var_ident), &to_c_inits);
+        col.to_cursor_arms.push(quote!(#val_pat => #to_c_inst));
 
-        let from_v_inits: Vec<_> = fields
+        let from_c_inits: Vec<_> = fields
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(quote!(#krate::StrideView::item(#val_id)))
+                f.init_token(quote!(#krate::StrideCursor::item(#val_id)))
             })
             .collect();
-        let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);
+        let from_c_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_c_inits);
 
         let val_ids: Vec<_> = fields.iter().map(|f| &f.val_id).collect();
         let read_accs: Vec<_> = val_ids.iter().map(|v| quote!(#v)).collect();
-        let radix = generate_view_mixed_radix(&read_accs, &read_accs);
+        let radix = generate_cursor_mixed_radix(&read_accs, &read_accs);
         let dynamic_horner = radix.index_expr;
 
         if container.is_named() {
             let orig_ids: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
-            col.from_view_arms.push(
-                quote!(#view_name::#var_ident { #(#orig_ids: #val_ids),*, .. } => #from_v_inst),
+            col.from_cursor_arms.push(
+                quote!(#cursor_name::#var_ident { #(#orig_ids: #val_ids),*, .. } => #from_c_inst),
             );
-            col.view_index_arms.push(
-                quote!(#view_name::#var_ident { #(#orig_ids: #val_ids),*, __offset, .. } => *__offset + #dynamic_horner),
+            col.cursor_index_arms.push(
+                quote!(#cursor_name::#var_ident { #(#orig_ids: #val_ids),*, __offset, .. } => *__offset + #dynamic_horner),
             );
-            col.view_range_arms
-                .push(quote!(#view_name::#var_ident { __total, .. } => 0..*__total));
-            col.view_spec_arms
-                .push(quote!(#view_name::#var_ident { __spec, .. } => *__spec));
+            col.cursor_range_arms
+                .push(quote!(#cursor_name::#var_ident { __total, .. } => 0..*__total));
+            col.cursor_spec_arms
+                .push(quote!(#cursor_name::#var_ident { __spec, .. } => *__spec));
         } else {
-            col.from_view_arms.push(
-                quote!(#view_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => #from_v_inst),
+            col.from_cursor_arms.push(
+                quote!(#cursor_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => #from_c_inst),
             );
-            col.view_index_arms.push(
-                quote!(#view_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => *_offset + #dynamic_horner),
+            col.cursor_index_arms.push(
+                quote!(#cursor_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => *_offset + #dynamic_horner),
             );
-            col.view_range_arms
-                .push(quote!(#view_name::#var_ident ( .., _total, _spec ) => 0..*_total));
-            col.view_spec_arms
-                .push(quote!(#view_name::#var_ident ( .., _spec ) => *_spec));
+            col.cursor_range_arms
+                .push(quote!(#cursor_name::#var_ident ( .., _total, _spec ) => 0..*_total));
+            col.cursor_spec_arms
+                .push(quote!(#cursor_name::#var_ident ( .., _spec ) => *_spec));
         }
 
-        col.view_debug_arms.push(emit_variant_debug_arm(
-            view_name, var_ident, container, fields, true,
+        col.cursor_debug_arms.push(emit_variant_debug_arm(
+            cursor_name,
+            var_ident,
+            container,
+            fields,
+            true,
         ));
-        col.view_eq_arms.push(emit_variant_eq_arm(
-            view_name, var_ident, container, fields, true,
+        col.cursor_eq_arms.push(emit_variant_eq_arm(
+            cursor_name,
+            var_ident,
+            container,
+            fields,
+            true,
         ));
 
         let decodes: Vec<_> = fields
@@ -505,11 +514,11 @@ impl EnumStrategy for DynamicStrategy {
         })
     }
 
-    fn view_stride_impl(
+    fn cursor_stride_impl(
         &self,
         col: &EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         gen_ctx: &GenericsContext,
         _: &TokenStream,
     ) -> TokenStream {
@@ -520,23 +529,29 @@ impl EnumStrategy for DynamicStrategy {
             &gen_ctx.where_clause,
         );
         let spec_name = format_ident!("{}Spec", name);
-        let (view_index_arms, view_range_arms, view_spec_arms, to_view_arms, from_view_arms) = (
-            &col.view_index_arms,
-            &col.view_range_arms,
-            &col.view_spec_arms,
-            &col.to_view_arms,
-            &col.from_view_arms,
+        let (
+            cursor_index_arms,
+            cursor_range_arms,
+            cursor_spec_arms,
+            to_cursor_arms,
+            from_cursor_arms,
+        ) = (
+            &col.cursor_index_arms,
+            &col.cursor_range_arms,
+            &col.cursor_spec_arms,
+            &col.to_cursor_arms,
+            &col.from_cursor_arms,
         );
 
         quote! {
-            impl #impl_generics #krate::StrideView for #view_name #ty_generics #where_clause {
+            impl #impl_generics #krate::StrideCursor for #cursor_name #ty_generics #where_clause {
                 type Item = #name #ty_generics;
                 type Spec = #spec_name #ty_generics;
                 #[inline(always)]
                 #[allow(unused_variables)]
                 fn from_item(item: &Self::Item, spec: Self::Spec) -> Self {
                     let spec = &spec;
-                    match item { #(#to_view_arms,)* }
+                    match item { #(#to_cursor_arms,)* }
                 }
                 #[inline(always)]
                 fn from_index(index: ::core::primitive::usize, spec: Self::Spec) -> Self {
@@ -545,14 +560,14 @@ impl EnumStrategy for DynamicStrategy {
                         spec,
                     )
                 }
-                #[inline(always)] fn spec(&self) -> Self::Spec { match self { #(#view_spec_arms,)* } }
-                #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#view_index_arms,)* } }
-                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { match self { #(#view_range_arms,)* } }
+                #[inline(always)] fn spec(&self) -> Self::Spec { match self { #(#cursor_spec_arms,)* } }
+                #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#cursor_index_arms,)* } }
+                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { match self { #(#cursor_range_arms,)* } }
                 #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
                     let spec = self.spec();
                     *self = Self::from_index(val, spec);
                 }
-                #[inline(always)] fn item(&self) -> Self::Item { match self { #(#from_view_arms,)* } }
+                #[inline(always)] fn item(&self) -> Self::Item { match self { #(#from_cursor_arms,)* } }
             }
         }
     }
@@ -566,7 +581,7 @@ impl EnumStrategy for DynamicStrategy {
     ) -> TokenStream {
         let krate = stride_index_crate();
         let spec_name = format_ident!("{}Spec", name);
-        let view_name = format_ident!("{}View", name);
+        let cursor_name = format_ident!("{}Cursor", name);
         let (impl_generics, ty_generics, where_clause) = (
             &gen_ctx.impl_generics,
             &gen_ctx.ty_generics,
@@ -577,7 +592,7 @@ impl EnumStrategy for DynamicStrategy {
         quote! {
             impl #impl_generics #krate::DynStrideIndex for #name #ty_generics #where_clause {
                 type Spec = #spec_name #ty_generics;
-                type View = #view_name #ty_generics;
+                type Cursor = #cursor_name #ty_generics;
                 #[inline(always)]
                 #[allow(unused_variables)]
                 fn cardinality(spec: &Self::Spec) -> ::core::primitive::usize { #total_cardinality }

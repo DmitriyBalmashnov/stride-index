@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use crate::view::StrideView;
+use crate::cursor::StrideCursor;
 
 /// A compile-time bijection between a structured Rust type and a contiguous `0..CARDINALITY` index range.
 ///
@@ -13,7 +13,7 @@ use crate::view::StrideView;
     note = "consider annotating `{Self}` with `#[derive(StrideIndex)]`"
 )]
 pub trait StrideIndex: Sized + 'static {
-    type View: StrideView<Item = Self, Spec = ()>;
+    type Cursor: StrideCursor<Item = Self, Spec = ()>;
     const CARDINALITY: usize;
 
     fn index(&self) -> usize;
@@ -45,16 +45,16 @@ pub trait StrideIndex: Sized + 'static {
         Self::from_index(clamped)
     }
 
-    /// Creates a [`StrideView`] cursor positioned at `self`.
+    /// Creates a [`StrideCursor`] positioned at `self`.
     #[inline(always)]
-    fn to_view(&self) -> Self::View {
-        Self::View::from_item(self, ())
+    fn to_cursor(&self) -> Self::Cursor {
+        Self::Cursor::from_item(self, ())
     }
 
-    /// Returns a view positioned at index `0`, or `None` if `Self::CARDINALITY == 0`.
+    /// Returns a cursor positioned at index `0`, or `None` if `Self::CARDINALITY == 0`.
     #[inline(always)]
-    fn head_view() -> Option<Self::View> {
-        Self::View::head(())
+    fn head_cursor() -> Option<Self::Cursor> {
+        Self::Cursor::head(())
     }
 
     /// Returns a zero-allocation iterator over every value in `0..Self::CARDINALITY`.
@@ -122,7 +122,7 @@ impl<T: StrideIndex> ExactSizeIterator for StrideIter<T> {
 impl<T: StrideIndex> core::iter::FusedIterator for StrideIter<T> {}
 
 impl StrideIndex for () {
-    type View = ();
+    type Cursor = ();
     const CARDINALITY: usize = 1;
     #[inline(always)]
     fn index(&self) -> usize {

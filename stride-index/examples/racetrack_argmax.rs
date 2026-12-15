@@ -5,7 +5,7 @@
 
 use core::marker::PhantomData;
 use stride_index::{
-    DynStrideIndex, StrideIndex, StrideView, SweepExt, TrailingView, ViewOf,
+    CursorOf, DynStrideIndex, StrideCursor, StrideIndex, SweepExt, TrailingCursor,
     primitives::{DynBoundedI32, DynBoundedI32Spec},
 };
 
@@ -54,42 +54,42 @@ fn main() {
 
     // Populate a synthetic Q-table where every (x, y, vx, vy) has a unique known best action.
     let mut q_table = vec![-1.0_f32; total];
-    let root = ViewOf::<StateAction<CarState, Action>>::head(spec).unwrap();
+    let root = CursorOf::<StateAction<CarState, Action>>::head(spec).unwrap();
 
-    for mut v in root
-        .sweep(|v| &mut v.state.x)
-        .sweep(|v| &mut v.state.y)
-        .sweep(|v| &mut v.state.vx)
-        .sweep(|v| &mut v.state.vy)
+    for mut c in root
+        .sweep(|c| &mut c.state.x)
+        .sweep(|c| &mut c.state.y)
+        .sweep(|c| &mut c.state.vx)
+        .sweep(|c| &mut c.state.vy)
     {
-        let target_action_idx = (v.state.index()) % Action::CARDINALITY;
-        v.action.set(target_action_idx);
-        q_table[v.index()] = 10.0 + v.state.index() as f32;
+        let target_action_idx = (c.state.index()) % Action::CARDINALITY;
+        c.action.set(target_action_idx);
+        q_table[c.index()] = 10.0 + c.state.index() as f32;
     }
 
     // -----------------------------------------------------------------------
     // 1. By position (x, y), per velocity (vx, vy): argmax over Action
     // -----------------------------------------------------------------------
     let mut checked = 0usize;
-    for pos_view in root.sweep(|v| &mut v.state.x).sweep(|v| &mut v.state.y) {
-        let (x, y) = (pos_view.state.x.item().0, pos_view.state.y.item().0);
+    for pos_cursor in root.sweep(|c| &mut c.state.x).sweep(|c| &mut c.state.y) {
+        let (x, y) = (pos_cursor.state.x.item().0, pos_cursor.state.y.item().0);
 
-        for vel_view in pos_view
-            .sweep(|v| &mut v.state.vx)
-            .sweep(|v| &mut v.state.vy)
+        for vel_cursor in pos_cursor
+            .sweep(|c| &mut c.state.vx)
+            .sweep(|c| &mut c.state.vy)
         {
-            let (vx, vy) = (vel_view.state.vx.item().0, vel_view.state.vy.item().0);
+            let (vx, vy) = (vel_cursor.state.vx.item().0, vel_cursor.state.vy.item().0);
 
-            let (best_action, best_q) = q_table[vel_view.trailing_range()]
+            let (best_action, best_q) = q_table[vel_cursor.trailing_range()]
                 .iter()
                 .enumerate()
                 .max_by(|(_, a), (_, b)| a.total_cmp(b))
                 .map(|(a_idx, &q)| (Action::from_index(a_idx), q))
                 .unwrap();
 
-            let expected = Action::from_index(vel_view.state.index() % Action::CARDINALITY);
+            let expected = Action::from_index(vel_cursor.state.index() % Action::CARDINALITY);
             assert_eq!(best_action, expected, "mismatch at ({x},{y}) vel ({vx},{vy})");
-            assert_eq!(best_q, 10.0 + vel_view.state.index() as f32);
+            assert_eq!(best_q, 10.0 + vel_cursor.state.index() as f32);
             checked += 1;
         }
     }

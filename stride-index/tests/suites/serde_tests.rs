@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use stride_index::{
-    DynBoundedUsize, DynStrideIndex, FlatView, StrideIndex,
+    DynBoundedUsize, DynStrideIndex, FlatCursor, StrideIndex,
     primitives::{BoundedI32, DynBoundedI32, DynBoundedI32Spec},
 };
 
@@ -68,7 +68,7 @@ fn derived_specs_implement_serialize_and_deserialize() {
     assert_serde::<GenericTupleSpec<TupleDyn, NonSerdeAction>>();
     assert_serde::<GenericEnumSpec<NamedDyn>>();
 
-    // FlatView also derives Serialize/Deserialize when T::Spec does.
-    assert_serde::<FlatView<NamedDyn>>();
-    assert_serde::<FlatView<NonSerdeAction>>();
+    // FlatCursor also derives Serialize/Deserialize when T::Spec does.
+    assert_serde::<FlatCursor<NamedDyn>>();
+    assert_serde::<FlatCursor<NonSerdeAction>>();
 }

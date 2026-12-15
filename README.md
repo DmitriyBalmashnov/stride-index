@@ -29,7 +29,7 @@ fn best_action(scores: &[f32], can_cast: bool) -> Action {
 
 ## Learn More
 
-- [`stride-index`](stride-index/README.md) — core traits (`StrideIndex`, `DynStrideIndex`, `StrideView`), built-in primitives, examples, and memory layout.
+- [`stride-index`](stride-index/README.md) — core traits (`StrideIndex`, `DynStrideIndex`, `StrideCursor`), built-in primitives, examples, and memory layout.
 - [`stride-index-derive`](stride-index-derive/docs/README.md) — derive macro architecture and code-generation stages.
 
 ## License

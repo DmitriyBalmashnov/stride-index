@@ -1,5 +1,5 @@
 use std::marker::PhantomData;
-use stride_index::StrideView;
+use stride_index::StrideCursor;
 use stride_index::{
     DynStrideIndex, StrideIndex, binned_f64,
     primitives::{BoundedI32, DynBoundedI32, DynBoundedI32Spec},
@@ -27,14 +27,14 @@ fn test_generic_static_struct_invariants() {
 
     for i in 0..TestPair::CARDINALITY {
         let sa = TestPair::from_index(i);
-        let view = sa.to_view();
+        let cursor = sa.to_cursor();
 
         // 1. Index parity
         assert_eq!(sa.index(), i);
-        assert_eq!(view.index(), i);
+        assert_eq!(cursor.index(), i);
 
-        // 2. Round-trip view reconstruction
-        assert_eq!(view.item(), sa);
+        // 2. Round-trip cursor reconstruction
+        assert_eq!(cursor.item(), sa);
 
         // 3. Round-trip index reconstruction
         assert_eq!(TestPair::from_index(sa.index()), sa);
@@ -49,11 +49,11 @@ fn test_generic_static_tuple_invariants() {
 
     for i in 0..TestTuple::CARDINALITY {
         let pair = TestTuple::from_index(i);
-        let view = pair.to_view();
+        let cursor = pair.to_cursor();
 
         assert_eq!(pair.index(), i);
-        assert_eq!(view.index(), i);
-        assert_eq!(view.item(), pair);
+        assert_eq!(cursor.index(), i);
+        assert_eq!(cursor.item(), pair);
     }
     assert!(TestTuple::try_from_index(TestTuple::CARDINALITY).is_err());
 }
@@ -84,14 +84,14 @@ fn test_generic_dynamic_struct_invariants() {
 
     for i in 0..card {
         let sa = DynStateAction::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec);
-        let view = sa.to_view_with(&spec);
+        let cursor = sa.to_cursor_with(&spec);
 
         // 1. Dynamic index parity
         assert_eq!(sa.index_with(&spec), i);
-        assert_eq!(view.index(), i);
+        assert_eq!(cursor.index(), i);
 
-        // 2. Round-trip view reconstruction
-        assert_eq!(view.item(), sa);
+        // 2. Round-trip cursor reconstruction
+        assert_eq!(cursor.item(), sa);
 
         // 3. Round-trip index reconstruction
         assert_eq!(
@@ -121,11 +121,11 @@ fn test_generic_dynamic_tuple_invariants() {
 
     for i in 0..card {
         let pair = DynTuplePair::<DynBoundedI32, DynBoundedI32>::from_index_with(i, &spec);
-        let view = pair.to_view_with(&spec);
+        let cursor = pair.to_cursor_with(&spec);
 
         assert_eq!(pair.index_with(&spec), i);
-        assert_eq!(view.index(), i);
-        assert_eq!(view.item(), pair);
+        assert_eq!(cursor.index(), i);
+        assert_eq!(cursor.item(), pair);
     }
     assert!(DynTuplePair::<DynBoundedI32, DynBoundedI32>::try_from_index_with(card, &spec).is_err());
 }
@@ -154,5 +154,5 @@ fn test_blanket_static_inside_generic_dynamic_struct() {
 
     // Stride math: 2 * 3 + 1 = 7
     assert_eq!(sa.index_with(&spec), 7);
-    assert_eq!(sa.to_view_with(&spec).index(), 7);
+    assert_eq!(sa.to_cursor_with(&spec).index(), 7);
 }

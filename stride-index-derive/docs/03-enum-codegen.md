@@ -8,33 +8,33 @@
 
 1. **Validate & Generics**: Reject empty enums; build `GenericsContext` via `strategy.generics_context(generics)`.
 2. **Variant Loop**: For each variant:
-   - Unit variant → `strategy.push_unit_variant(&mut col, name, &view_name, var_ident, &container, &gen_ctx)`
-   - Named / tuple variant → `strategy.push_composite_variant(&mut col, vis, name, &view_name, var_ident, &container, &gen_ctx)`
+   - Unit variant → `strategy.push_unit_variant(&mut col, name, &cursor_name, var_ident, &container, &gen_ctx)`
+   - Named / tuple variant → `strategy.push_composite_variant(&mut col, vis, name, &cursor_name, var_ident, &container, &gen_ctx)`
    - Each variant computes its base offset via `col.current_offset()` (checked sum of `col.previous_cards`), appends its local cardinality to `col.cardinality_terms` and `col.previous_cards`, and appends a `if state < card { ... return Variant; } state -= card;` branch to `col.from_index_branches`.
 3. **Total Cardinality**: Checked sum of all `col.cardinality_terms`.
 4. **Emit `Spec` (Dynamic Only)**: `strategy.spec_block` emits:
    - Per-named-variant sub-spec structs: `struct {Enum}{Variant}Spec { pub field: <T as DynStrideIndex>::Spec, ... }`
    - Top-level enum spec struct: `struct {Enum}Spec { pub <variant>_spec: ..., ... }` (unit variants have cardinality `1` and need no spec field; single-field tuple variants flatten directly to `<T as DynStrideIndex>::Spec`; multi-field tuple variants use a tuple of specs).
    - When the `serde` feature is enabled, both `{Enum}{Variant}Spec` and `{Enum}Spec` derive `Serialize`/`Deserialize` via `stride_index::__serde`.
-5. **Emit `View` + Boilerplate**: Emits `pub enum {Enum}View` plus manual `Copy`, `Clone`, `Debug`, and `PartialEq` via `emit_view_boilerplate`.
-6. **Emit `StrideView`**: `strategy.view_stride_impl`.
+5. **Emit `Cursor` + Boilerplate**: Emits `pub enum {Enum}Cursor` plus manual `Copy`, `Clone`, `Debug`, and `PartialEq` via `emit_cursor_boilerplate`.
+6. **Emit `StrideCursor`**: `strategy.cursor_stride_impl`.
 7. **Emit `StrideIndex` / `DynStrideIndex`**: `strategy.trait_impl`.
 
 ---
 
-## How `View` Differs Between Static and Dynamic Enums
+## How `Cursor` Differs Between Static and Dynamic Enums
 
 ### Static Enums (`StaticStrategy`)
-- `pub enum ActionView` mirrors `Action` 1:1 with `FlatView<FieldTy>` fields and **no hidden fields**.
-- `index(&self)` matches the variant and adds the compile-time offset + `generate_static_view_horner_fold`.
+- `pub enum ActionCursor` mirrors `Action` 1:1 with `FlatCursor<FieldTy>` fields and **no hidden fields**.
+- `index(&self)` matches the variant and adds the compile-time offset + `generate_static_cursor_horner_fold`.
 - `range(&self)` returns `0..#total_cardinality`.
 - `set(&mut self, val)`:
-  ```rust
+  ```rust,ignore
   *self = Self::from_index(val, ());
   ```
 
 ### Dynamic Enums (`DynamicStrategy`)
-Unlike dynamic structs (where every field is fixed and carries its own cardinality), a dynamic enum's `set(val)` can **transition from Variant A to Variant B**. To know Variant B's field specs and total offset/cardinality, every variant of `{Enum}View` embeds three hidden metadata fields:
+Unlike dynamic structs (where every field is fixed and carries its own cardinality), a dynamic enum's `set(val)` can **transition from Variant A to Variant B**. To know Variant B's field specs and total offset/cardinality, every variant of `{Enum}Cursor` embeds three hidden metadata fields:
 
 - `__offset: usize` — this variant's starting offset in `0..total` (O(1) `index()`)
 - `__total: usize` — cached total enum cardinality (O(1) `range()` / `size()`)
@@ -43,7 +43,7 @@ Unlike dynamic structs (where every field is fixed and carries its own cardinali
 *(Because Rust sizes an enum to its largest variant, embedding `__spec` in each variant does not multiply its memory footprint by the number of variants.)*
 
 Layout for:
-```rust
+```rust,ignore
 #[derive(DynStrideIndex)]
 pub enum DynAction {
     Idle,
@@ -52,22 +52,22 @@ pub enum DynAction {
 }
 ```
 Generates:
-```rust
-pub enum DynActionView {
+```rust,ignore
+pub enum DynActionCursor {
     Idle {
         __offset: usize,
         __total: usize,
         __spec: DynActionSpec,
     },
     Walk(
-        <DynBoundedI32 as DynStrideIndex>::View,
+        <DynBoundedI32 as DynStrideIndex>::Cursor,
         usize,           // __offset
         usize,           // __total
         DynActionSpec, // __spec
     ),
     Teleport {
-        x: <DynBoundedI32 as DynStrideIndex>::View,
-        y: <DynBoundedI32 as DynStrideIndex>::View,
+        x: <DynBoundedI32 as DynStrideIndex>::Cursor,
+        y: <DynBoundedI32 as DynStrideIndex>::Cursor,
         __offset: usize,
         __total: usize,
         __spec: DynActionSpec,
@@ -75,11 +75,11 @@ pub enum DynActionView {
 }
 ```
 
-`StrideView` implementation:
+`StrideCursor` implementation:
 - `index(&self)`: matches variant, returns `*__offset` (unit) or `*__offset + mixed_radix_horner(fields)` (composite).
 - `range(&self)`: matches variant, returns `0..*__total`.
-- `set(&mut self, val)`: mirrors `StaticStrategy` exactly by extracting `spec` via `view_spec_arms`:
-  ```rust
+- `set(&mut self, val)`: mirrors `StaticStrategy` exactly by extracting `spec` via `cursor_spec_arms`:
+  ```rust,ignore
   let spec = self.spec();
   *self = Self::from_index(val, spec);
   ```
@@ -88,6 +88,6 @@ pub enum DynActionView {
 
 ## Invariants & Gotchas for Future Changes
 
-- **`Spec: Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`**: Required on `DynStrideIndex::Spec` because `{Enum}View` embeds `{Enum}Spec` by value (`StrideView` requires `Copy + Send + Sync + 'static`) and derived `*Spec` structs implement `Debug + PartialEq + Eq + Hash`.
-- **`Debug` and `PartialEq` skip hidden fields**: `emit_variant_debug_arm` and `emit_variant_eq_arm` in `codegen.rs` ignore `__offset`, `__total`, and `__spec` so views print and compare cleanly by variant and field values. If you add or reorder hidden fields in dynamic tuple variants, update those two helpers alongside `from_view_arms`, `view_index_arms`, `view_range_arms`, and `view_spec_arms`.
+- **`Spec: Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`**: Required on `DynStrideIndex::Spec` because `{Enum}Cursor` embeds `{Enum}Spec` by value (`StrideCursor` requires `Copy + Send + Sync + 'static`) and derived `*Spec` structs implement `Debug + PartialEq + Eq + Hash`.
+- **`Debug` and `PartialEq` skip hidden fields**: `emit_variant_debug_arm` and `emit_variant_eq_arm` in `codegen.rs` ignore `__offset`, `__total`, and `__spec` so cursors print and compare cleanly by variant and field values. If you add or reorder hidden fields in dynamic tuple variants, update those two helpers alongside `from_cursor_arms`, `cursor_index_arms`, `cursor_range_arms`, and `cursor_spec_arms`.
 - **Generic dynamic enums**: Named-variant sub-spec structs (`{Enum}{Variant}Spec`) and `#[derive(...)]` on `{Enum}Spec` in `DynamicStrategy::spec_block` do not currently thread generic parameters / manual impls the way `StructStrategy::spec_block` does. If generic dynamic enums are needed later, switch `EnumStrategy::spec_block` and `sub_spec_struct_defs` to propagate `GenericsContext` and manual trait impls.

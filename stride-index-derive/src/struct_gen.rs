@@ -3,7 +3,7 @@ use quote::{format_ident, quote};
 use syn::{DataStruct, Generics, Ident, Visibility};
 
 use crate::codegen::{
-    FieldSequence, emit_struct_debug, emit_struct_partial_eq, emit_view_boilerplate,
+    FieldSequence, emit_cursor_boilerplate, emit_struct_debug, emit_struct_partial_eq,
     generate_horner_fold,
 };
 use crate::model::{ContainerFields, stride_index_crate};
@@ -19,7 +19,10 @@ pub fn impl_struct(
     let krate = stride_index_crate();
     let container = ContainerFields::from_syn(&data_struct.fields);
     let gen_ctx = strategy.generics_context(generics);
-    let (view_name, spec_name) = (format_ident!("{}View", name), format_ident!("{}Spec", name));
+    let (cursor_name, spec_name) = (
+        format_ident!("{}Cursor", name),
+        format_ident!("{}Spec", name),
+    );
 
     if container.is_unit() {
         return Ok(strategy.unit_struct_impl(vis, name, &gen_ctx));
@@ -38,20 +41,20 @@ pub fn impl_struct(
         .filter_map(|m| m.spec_field_def.clone())
         .chain(strategy.phantom_spec_field(vis, &gen_ctx, container.is_named()))
         .collect();
-    let view_fields: Vec<_> = mappings
+    let cursor_fields: Vec<_> = mappings
         .iter()
-        .map(|m| m.view_field_def.clone())
-        .chain(strategy.phantom_view_field(vis, &gen_ctx, container.is_named()))
+        .map(|m| m.cursor_field_def.clone())
+        .chain(strategy.phantom_cursor_field(vis, &gen_ctx, container.is_named()))
         .collect();
     let from_item_inits: Vec<_> = mappings
         .iter()
         .map(|m| m.from_item_init.clone())
-        .chain(strategy.phantom_to_view_init(&gen_ctx, container.is_named()))
+        .chain(strategy.phantom_to_cursor_init(&gen_ctx, container.is_named()))
         .collect();
     let item_inits: Vec<_> = mappings.iter().map(|m| m.item_init.clone()).collect();
-    let spec_from_view_inits: Vec<_> = mappings
+    let spec_from_cursor_inits: Vec<_> = mappings
         .iter()
-        .filter_map(|m| m.spec_from_view_init.clone())
+        .filter_map(|m| m.spec_from_cursor_init.clone())
         .collect();
     let decodes: Vec<_> = mappings
         .iter()
@@ -62,20 +65,25 @@ pub fn impl_struct(
     let mut_accs: Vec<_> = mappings.iter().map(|m| m.mut_accessor.clone()).collect();
 
     let spec_block = strategy.spec_block(vis, name, &gen_ctx, &container, seq.fields, &spec_fields);
-    let (view_gen_decl, view_gen_use, view_where) =
-        strategy.view_generics(seq.fields.len(), &gen_ctx);
-    let view_def =
-        container.emit_struct_def(vis, &view_name, &view_gen_decl, &view_where, &view_fields);
-    let view_boilerplate = emit_view_boilerplate(
-        &view_name,
-        &view_gen_decl,
-        &view_gen_use,
-        &view_where,
-        &emit_struct_debug(&view_name, &container, seq.fields),
+    let (cursor_gen_decl, cursor_gen_use, cursor_where) =
+        strategy.cursor_generics(seq.fields.len(), &gen_ctx);
+    let cursor_def = container.emit_struct_def(
+        vis,
+        &cursor_name,
+        &cursor_gen_decl,
+        &cursor_where,
+        &cursor_fields,
+    );
+    let cursor_boilerplate = emit_cursor_boilerplate(
+        &cursor_name,
+        &cursor_gen_decl,
+        &cursor_gen_use,
+        &cursor_where,
+        &emit_struct_debug(&cursor_name, &container, seq.fields),
         &emit_struct_partial_eq(&container, seq.fields),
     );
 
-    let radix = seq.view_radix(&read_accs, &mut_accs);
+    let radix = seq.cursor_radix(&read_accs, &mut_accs);
     let field_data: Vec<_> = seq
         .fields
         .iter()
@@ -85,7 +93,7 @@ pub fn impl_struct(
     let horner = generate_horner_fold(&field_data);
 
     let emit_data = StructEmissionData {
-        view_name: &view_name,
+        cursor_name: &cursor_name,
         spec_name: &spec_name,
         index_expr: &horner.index_expr,
         cardinality_expr: &horner.cardinality_expr,
@@ -98,17 +106,17 @@ pub fn impl_struct(
         (radix.index_expr, radix.card_product_expr, radix.set_stmts);
 
     let ty_generics = &gen_ctx.ty_generics;
-    let view_spec_ty = strategy.view_spec_type(&spec_name, &gen_ctx);
-    let view_spec_body =
-        strategy.view_spec_body(&spec_name, &gen_ctx, &container, &spec_from_view_inits);
-    let from_item_inst = container.wrap_instantiation(&quote!(#view_name), &from_item_inits);
+    let cursor_spec_ty = strategy.cursor_spec_type(&spec_name, &gen_ctx);
+    let cursor_spec_body =
+        strategy.cursor_spec_body(&spec_name, &gen_ctx, &container, &spec_from_cursor_inits);
+    let from_item_inst = container.wrap_instantiation(&quote!(#cursor_name), &from_item_inits);
     let item_inst = container.wrap_instantiation(&quote!(#name), &item_inits);
 
     let trailing_impl = mappings.last().map(|last| {
-        let last_ty = &last.view_field_ty;
+        let last_ty = &last.cursor_field_ty;
         let last_read = &last.read_accessor;
         quote! {
-            impl #view_gen_decl #krate::TrailingView for #view_name #view_gen_use #view_where {
+            impl #cursor_gen_decl #krate::TrailingCursor for #cursor_name #cursor_gen_use #cursor_where {
                 type Trailing = #last_ty;
 
                 #[inline(always)]
@@ -121,12 +129,12 @@ pub fn impl_struct(
 
     Ok(quote! {
         #spec_block
-        #view_def
-        #view_boilerplate
+        #cursor_def
+        #cursor_boilerplate
 
-        impl #view_gen_decl #krate::StrideView for #view_name #view_gen_use #view_where {
+        impl #cursor_gen_decl #krate::StrideCursor for #cursor_name #cursor_gen_use #cursor_where {
             type Item = #name #ty_generics;
-            type Spec = #view_spec_ty;
+            type Spec = #cursor_spec_ty;
 
             #[inline(always)]
             #[allow(unused_variables)]
@@ -144,7 +152,7 @@ pub fn impl_struct(
 
             #[inline(always)]
             fn spec(&self) -> Self::Spec {
-                #view_spec_body
+                #cursor_spec_body
             }
 
             #[inline(always)]
@@ -160,10 +168,10 @@ pub fn impl_struct(
             #[inline(always)]
             fn set(&mut self, val: ::core::primitive::usize) {
                 ::core::debug_assert!(
-                    val < #krate::StrideView::size(self),
-                    "StrideView::set: index {} out of bounds for cardinality {}",
+                    val < #krate::StrideCursor::size(self),
+                    "StrideCursor::set: index {} out of bounds for cardinality {}",
                     val,
-                    #krate::StrideView::size(self)
+                    #krate::StrideCursor::size(self)
                 );
                 let mut state = val;
                 #dynamic_set_stmts

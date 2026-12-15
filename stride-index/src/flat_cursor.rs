@@ -4,13 +4,13 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::ops::Range;
 
-use crate::{DynStrideIndex, IndexOutOfBoundsError, StrideIndex, StrideView};
+use crate::{DynStrideIndex, IndexOutOfBoundsError, StrideCursor, StrideIndex};
 
-/// A self-contained flat [`StrideView`] storing `(index, spec)` for any [`DynStrideIndex`] type.
+/// A self-contained flat [`StrideCursor`] storing `(index, spec)` for any [`DynStrideIndex`] type.
 ///
-/// For static [`StrideIndex`] types (`Spec = ()`), `FlatView<T>` is a single `usize` with zero
-/// runtime overhead. For dynamic types, it retains `T::Spec` so [`StrideView::item`] and
-/// [`StrideView::set_item`] work without threading `&spec`.
+/// For static [`StrideIndex`] types (`Spec = ()`), `FlatCursor<T>` is a single `usize` with zero
+/// runtime overhead. For dynamic types, it retains `T::Spec` so [`StrideCursor::item`] and
+/// [`StrideCursor::set_item`] work without threading `&spec`.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -19,14 +19,14 @@ use crate::{DynStrideIndex, IndexOutOfBoundsError, StrideIndex, StrideView};
         deserialize = "T::Spec: serde::Deserialize<'de>"
     ))
 )]
-pub struct FlatView<T: DynStrideIndex> {
+pub struct FlatCursor<T: DynStrideIndex> {
     index: usize,
     spec: T::Spec,
     #[cfg_attr(feature = "serde", serde(skip))]
     _marker: PhantomData<fn() -> T>,
 }
 
-impl<T: DynStrideIndex> FlatView<T> {
+impl<T: DynStrideIndex> FlatCursor<T> {
     /// Returns the flat `usize` index.
     #[must_use]
     #[inline(always)]
@@ -35,12 +35,15 @@ impl<T: DynStrideIndex> FlatView<T> {
     }
 }
 
-impl<T: StrideIndex> FlatView<T> {
-    /// Creates a flat view for a static [`StrideIndex`] index, `debug_assert!`ing it is in bounds.
+impl<T: StrideIndex> FlatCursor<T> {
+    /// Creates a flat cursor for a static [`StrideIndex`] index, `debug_assert!`ing it is in bounds.
     #[must_use]
     #[inline(always)]
     pub const fn new(index: usize) -> Self {
-        debug_assert!(index < T::CARDINALITY, "FlatView::new: index out of bounds");
+        debug_assert!(
+            index < T::CARDINALITY,
+            "FlatCursor::new: index out of bounds"
+        );
         Self {
             index,
             spec: (),
@@ -48,7 +51,7 @@ impl<T: StrideIndex> FlatView<T> {
         }
     }
 
-    /// Creates a flat view for a static [`StrideIndex`] index, returning `Err` if out of bounds.
+    /// Creates a flat cursor for a static [`StrideIndex`] index, returning `Err` if out of bounds.
     #[inline(always)]
     pub const fn try_new(index: usize) -> Result<Self, IndexOutOfBoundsError> {
         if index >= T::CARDINALITY {
@@ -65,7 +68,7 @@ impl<T: StrideIndex> FlatView<T> {
         }
     }
 
-    /// Creates a static flat view positioned at `index`, clamping to `0..T::CARDINALITY`.
+    /// Creates a static flat cursor positioned at `index`, clamping to `0..T::CARDINALITY`.
     #[must_use]
     #[inline(always)]
     pub const fn new_clamped(index: usize) -> Self {
@@ -82,34 +85,34 @@ impl<T: StrideIndex> FlatView<T> {
     }
 }
 
-impl<T: DynStrideIndex> Copy for FlatView<T> {}
+impl<T: DynStrideIndex> Copy for FlatCursor<T> {}
 
-impl<T: DynStrideIndex> Clone for FlatView<T> {
+impl<T: DynStrideIndex> Clone for FlatCursor<T> {
     #[inline(always)]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T: DynStrideIndex> fmt::Debug for FlatView<T> {
+impl<T: DynStrideIndex> fmt::Debug for FlatCursor<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FlatView")
+        f.debug_struct("FlatCursor")
             .field("index", &self.index)
             .field("spec", &self.spec)
             .finish()
     }
 }
 
-impl<T: DynStrideIndex> PartialEq for FlatView<T> {
+impl<T: DynStrideIndex> PartialEq for FlatCursor<T> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
         self.index == other.index && self.spec == other.spec
     }
 }
 
-impl<T: DynStrideIndex> Eq for FlatView<T> {}
+impl<T: DynStrideIndex> Eq for FlatCursor<T> {}
 
-impl<T: DynStrideIndex> PartialOrd for FlatView<T>
+impl<T: DynStrideIndex> PartialOrd for FlatCursor<T>
 where
     T::Spec: PartialOrd,
 {
@@ -122,7 +125,7 @@ where
     }
 }
 
-impl<T: DynStrideIndex> Ord for FlatView<T>
+impl<T: DynStrideIndex> Ord for FlatCursor<T>
 where
     T::Spec: Ord,
 {
@@ -134,7 +137,7 @@ where
     }
 }
 
-impl<T: DynStrideIndex> Hash for FlatView<T> {
+impl<T: DynStrideIndex> Hash for FlatCursor<T> {
     #[inline(always)]
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.index.hash(state);
@@ -142,7 +145,7 @@ impl<T: DynStrideIndex> Hash for FlatView<T> {
     }
 }
 
-impl<T: StrideIndex> Default for FlatView<T> {
+impl<T: StrideIndex> Default for FlatCursor<T> {
     #[inline(always)]
     fn default() -> Self {
         Self {
@@ -153,7 +156,7 @@ impl<T: StrideIndex> Default for FlatView<T> {
     }
 }
 
-impl<T: DynStrideIndex> StrideView for FlatView<T> {
+impl<T: DynStrideIndex> StrideCursor for FlatCursor<T> {
     type Item = T;
     type Spec = T::Spec;
 
@@ -177,7 +180,7 @@ impl<T: DynStrideIndex> StrideView for FlatView<T> {
     fn from_index(index: usize, spec: Self::Spec) -> Self {
         debug_assert!(
             index < T::cardinality(&spec),
-            "FlatView::from_index: index {index} out of bounds for cardinality {}",
+            "FlatCursor::from_index: index {index} out of bounds for cardinality {}",
             T::cardinality(&spec)
         );
         Self {
@@ -206,7 +209,7 @@ impl<T: DynStrideIndex> StrideView for FlatView<T> {
     fn set(&mut self, val: usize) {
         debug_assert!(
             val < self.size(),
-            "FlatView::set: index {val} out of bounds for cardinality {}",
+            "FlatCursor::set: index {val} out of bounds for cardinality {}",
             self.size()
         );
         self.index = val;

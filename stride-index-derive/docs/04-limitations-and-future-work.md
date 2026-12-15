@@ -4,34 +4,34 @@ This document tracks known architectural asymmetries and planned design improvem
 
 ---
 
-## 1. Flat Views (`FlatView<T>`) vs. Tree Views (`<T as DynStrideIndex>::View`)
+## 1. Flat Cursors (`FlatCursor<T>`) vs. Tree Cursors (`<T as DynStrideIndex>::Cursor`)
 
 ### Current Behavior
-- **`StaticStrategy` (structs) — Flat View**: every field of `FooView` has type `FlatView<FieldTy>`, collapsing each nested subtree into a single-word `#[repr(transparent)]` `usize`.
-- **`DynamicStrategy` (structs) — Tree View**: every field of `FooView` has type `<FieldTy as DynStrideIndex>::View`, preserving the full nested structure.
-- **Both strategies (enums)**: `StaticStrategy` uses `FlatView<FieldTy>` for variant payload fields; `DynamicStrategy` uses `<FieldTy as DynStrideIndex>::View`.
+- **`StaticStrategy` (structs) — Flat Cursor**: every field of `FooCursor` has type `FlatCursor<FieldTy>`, collapsing each nested subtree into a single-word `#[repr(transparent)]` `usize`.
+- **`DynamicStrategy` (structs) — Tree Cursor**: every field of `FooCursor` has type `<FieldTy as DynStrideIndex>::Cursor`, preserving the full nested structure.
+- **Both strategies (enums)**: `StaticStrategy` uses `FlatCursor<FieldTy>` for variant payload fields; `DynamicStrategy` uses `<FieldTy as DynStrideIndex>::Cursor`.
 
 ### Limitation
-Because `StaticStrategy` emits a **flat view** for structs, nested static structs cannot drill down into grandchild fields through the outer view:
+Because `StaticStrategy` emits a **flat cursor** for structs, nested static structs cannot drill down into grandchild fields through the outer cursor:
 
 ```rust,ignore
 // Given `StateAction<State, Action>` where `State { x, y, facing, hp }`:
-let view: StateActionView<State, Action> = ViewOf::<StateAction<State, Action>>::from_static(&key);
+let cursor: StateActionCursor<State, Action> = CursorOf::<StateAction<State, Action>>::from_static(&key);
 
-view.action.range(); // ✅ FlatView<Action>
-view.state.x;        // ❌ `view.state` is `FlatView<State>`, not `StateView`
+cursor.action.range(); // ✅ FlatCursor<Action>
+cursor.state.x;        // ❌ `cursor.state` is `FlatCursor<State>`, not `StateCursor`
 ```
 
-By contrast, on a derived `DynStrideIndex` struct `DynOuter { inner: DynInner }`, `view.inner` has type `DynInnerView` (tree view), so `view.inner.x` *does* work.
+By contrast, on a derived `DynStrideIndex` struct `DynOuter { inner: DynInner }`, `cursor.inner` has type `DynInnerCursor` (tree cursor), so `cursor.inner.x` *does* work.
 
 ### Trade-Off
 
-| Aspect                             | Flat View (`FlatView<FieldTy>`)                                                           | Tree View (`<FieldTy as DynStrideIndex>::View`)                                |
-| ---------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Size of `OuterView`                | 1 `usize` per direct field (collapses nested subtrees)                                    | Sum of leaf views across the entire tree                                       |
-| `OuterView::index()`               | Single Horner fold over direct fields                                                     | Recursive Horner folds down the tree                                           |
-| Deep field access (`view.state.x`) | Not available (work on `view.state` as a `FlatView<State>` or use `StateView` directly)   | Supported directly                                                             |
-| Generic `View` bounds              | Projection-free (`FlatView<S>` needs no `S: StrideIndex` on the struct definition itself) | Requires `S: DynStrideIndex` bound on `FooView<S>`                             |
+| Aspect                               | Flat Cursor (`FlatCursor<FieldTy>`)                                                           | Tree Cursor (`<FieldTy as DynStrideIndex>::Cursor`)                                |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Size of `OuterCursor`                | 1 `usize` per direct field (collapses nested subtrees)                                        | Sum of leaf cursors across the entire tree                                         |
+| `OuterCursor::index()`               | Single Horner fold over direct fields                                                         | Recursive Horner folds down the tree                                               |
+| Deep field access (`cursor.state.x`) | Not available (work on `cursor.state` as a `FlatCursor<State>` or use `StateCursor` directly) | Supported directly                                                                 |
+| Generic `Cursor` bounds              | `FlatCursor<S>` itself is projection-free (no `S: StrideIndex` bound on `FlatCursor`), though `StaticStrategy` currently still emits `where S: StrideIndex` on `FooCursor<S>` | Requires `S: DynStrideIndex` bound on `FooCursor<S>` (for `<S as DynStrideIndex>::Cursor` projections) |
 
 **Future work**: Consider making flat vs. tree opt-in via a derive attribute (e.g. `#[stride(tree)]` / `#[stride(flat)]`) if deep static drilling becomes a common need.
 
@@ -41,8 +41,8 @@ By contrast, on a derived `DynStrideIndex` struct `DynOuter { inner: DynInner }`
 
 `rust-analyzer` currently lowers negative const-generic literals re-emitted inside proc-macro output (such as `BoundedI32<-1, 1>`) to `0` (`BoundedI32<0, 1>`), causing false-positive `E0308` diagnostics even though `rustc` compiles cleanly.
 
-- **`StaticStrategy`**: mitigated by bridging `from_item` / `item` through `usize` (`FlatView::new_clamped(StrideIndex::index(..))` and `StrideIndex::from_index(..get())`) so `rust-analyzer` never unifies the field's source type against the macro-re-emitted type.
-- **`DynamicStrategy`**: cannot use the same `usize` bridge without adding encode/decode roundtrips on nested tree views and breaking zero-cardinality `from_item`. Users hitting this in `#[derive(DynStrideIndex)]` can alias the field type (e.g. `type Delta = BoundedI32<-1, 1>;`) so the derive re-emits the alias identifier rather than the negative literal.
+- **`StaticStrategy`**: mitigated by bridging `from_item` / `item` through `usize` (`FlatCursor::new_clamped(StrideIndex::index(..))` and `StrideIndex::from_index(..get())`) so `rust-analyzer` never unifies the field's source type against the macro-re-emitted type.
+- **`DynamicStrategy`**: cannot use the same `usize` bridge without adding encode/decode roundtrips on nested tree cursors and breaking zero-cardinality `from_item`. Users hitting this in `#[derive(DynStrideIndex)]` can alias the field type (e.g. `type Delta = BoundedI32<-1, 1>;`) so the derive re-emits the alias identifier rather than the negative literal.
 
 ---
 

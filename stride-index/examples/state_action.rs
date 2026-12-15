@@ -2,7 +2,8 @@
 //! payload-carrying enums, and contiguous trailing-range argmax over a flat Q-table.
 
 use stride_index::{
-    StaticView, StrideIndex, StrideView, TrailingView, ViewOf, binned_f32, primitives::BoundedI32,
+    CursorOf, StaticCursor, StrideCursor, StrideIndex, TrailingCursor, binned_f32,
+    primitives::BoundedI32,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
@@ -55,10 +56,10 @@ fn main() {
     q_table[QKey { state, action: target }.index()] = 1.0;
 
     // Position a cursor at `state` and slice all 14 contiguous action Q-values directly:
-    let mut view = ViewOf::<QKey>::static_head().unwrap();
-    view.state.set_item(&state);
+    let mut cursor = CursorOf::<QKey>::static_head().unwrap();
+    cursor.state.set_item(&state);
 
-    let best_action = q_table[view.trailing_range()]
+    let best_action = q_table[cursor.trailing_range()]
         .iter()
         .enumerate()
         .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))

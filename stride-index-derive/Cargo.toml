@@ -10,7 +10,6 @@ homepage.workspace = true
 readme = "../stride-index/README.md"
 keywords = ["no-std", "indexing", "derive", "proc-macro", "bijection"]
 categories = ["data-structures", "no-std", "development-tools::procedural-macro-helpers"]
-exclude = ["docs/"]
 
 [lib]
 proc-macro = true

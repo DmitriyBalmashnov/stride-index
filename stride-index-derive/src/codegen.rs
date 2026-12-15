@@ -15,12 +15,12 @@ impl<'a> FieldSequence<'a> {
         }
     }
 
-    pub fn view_radix(
+    pub fn cursor_radix(
         &self,
         read_accs: &[TokenStream],
         mut_accs: &[TokenStream],
-    ) -> ViewRadixResult {
-        generate_view_mixed_radix(read_accs, mut_accs)
+    ) -> CursorRadixResult {
+        generate_cursor_mixed_radix(read_accs, mut_accs)
     }
 }
 
@@ -29,14 +29,14 @@ pub struct EnumDeriveCollector {
     pub spec_struct_fields: Vec<TokenStream>,
     pub spec_bound_types: Vec<TokenStream>,
     pub sub_spec_struct_defs: Vec<TokenStream>,
-    pub view_variants: Vec<TokenStream>,
-    pub view_index_arms: Vec<TokenStream>,
-    pub view_range_arms: Vec<TokenStream>,
-    pub view_spec_arms: Vec<TokenStream>,
-    pub to_view_arms: Vec<TokenStream>,
-    pub from_view_arms: Vec<TokenStream>,
-    pub view_debug_arms: Vec<TokenStream>,
-    pub view_eq_arms: Vec<TokenStream>,
+    pub cursor_variants: Vec<TokenStream>,
+    pub cursor_index_arms: Vec<TokenStream>,
+    pub cursor_range_arms: Vec<TokenStream>,
+    pub cursor_spec_arms: Vec<TokenStream>,
+    pub to_cursor_arms: Vec<TokenStream>,
+    pub from_cursor_arms: Vec<TokenStream>,
+    pub cursor_debug_arms: Vec<TokenStream>,
+    pub cursor_eq_arms: Vec<TokenStream>,
     pub index_arms: Vec<TokenStream>,
     pub cardinality_terms: Vec<TokenStream>,
     pub from_index_branches: Vec<TokenStream>,
@@ -56,7 +56,7 @@ impl EnumDeriveCollector {
     pub fn push_unit_variant(
         &mut self,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
@@ -72,48 +72,48 @@ impl EnumDeriveCollector {
         if is_dynamic {
             let spec_name = format_ident!("{}Spec", name);
             let ty_generics = &gen_ctx.ty_generics;
-            self.view_variants.push(quote! {
+            self.cursor_variants.push(quote! {
                 #var_ident {
                     __offset: ::core::primitive::usize,
                     __total: ::core::primitive::usize,
                     __spec: #spec_name #ty_generics,
                 }
             });
-            self.to_view_arms.push(quote! {
-                #val_pat => #view_name::#var_ident {
+            self.to_cursor_arms.push(quote! {
+                #val_pat => #cursor_name::#var_ident {
                     __offset: #offset,
                     __total: <#name #ty_generics as #krate::DynStrideIndex>::cardinality(spec),
                     __spec: *spec,
                 }
             });
-            self.from_view_arms
-                .push(quote! { #view_name::#var_ident { .. } => #name::#var_ident });
-            self.view_index_arms
-                .push(quote! { #view_name::#var_ident { __offset, .. } => *__offset });
-            self.view_range_arms
-                .push(quote! { #view_name::#var_ident { __total, .. } => 0..*__total });
-            self.view_spec_arms
-                .push(quote! { #view_name::#var_ident { __spec, .. } => *__spec });
+            self.from_cursor_arms
+                .push(quote! { #cursor_name::#var_ident { .. } => #name::#var_ident });
+            self.cursor_index_arms
+                .push(quote! { #cursor_name::#var_ident { __offset, .. } => *__offset });
+            self.cursor_range_arms
+                .push(quote! { #cursor_name::#var_ident { __total, .. } => 0..*__total });
+            self.cursor_spec_arms
+                .push(quote! { #cursor_name::#var_ident { __spec, .. } => *__spec });
         } else {
-            let v_def = container.wrap_variant_definition(&[]);
-            self.view_variants.push(quote! { #var_ident #v_def });
-            self.to_view_arms
-                .push(quote! { #val_pat => #view_name::#var_ident });
-            self.from_view_arms
-                .push(quote! { #view_name::#var_ident => #name::#var_ident });
-            self.view_index_arms
-                .push(quote! { #view_name::#var_ident => #offset });
+            let c_def = container.wrap_variant_definition(&[]);
+            self.cursor_variants.push(quote! { #var_ident #c_def });
+            self.to_cursor_arms
+                .push(quote! { #val_pat => #cursor_name::#var_ident });
+            self.from_cursor_arms
+                .push(quote! { #cursor_name::#var_ident => #name::#var_ident });
+            self.cursor_index_arms
+                .push(quote! { #cursor_name::#var_ident => #offset });
         }
 
-        self.view_debug_arms.push(emit_variant_debug_arm(
-            view_name,
+        self.cursor_debug_arms.push(emit_variant_debug_arm(
+            cursor_name,
             var_ident,
             container,
             &[],
             is_dynamic,
         ));
-        self.view_eq_arms.push(emit_variant_eq_arm(
-            view_name,
+        self.cursor_eq_arms.push(emit_variant_eq_arm(
+            cursor_name,
             var_ident,
             container,
             &[],
@@ -137,7 +137,7 @@ pub struct HornerResult {
     pub cardinality_expr: TokenStream,
 }
 
-pub struct ViewRadixResult {
+pub struct CursorRadixResult {
     pub index_expr: TokenStream,
     pub card_product_expr: TokenStream,
     pub set_stmts: TokenStream,
@@ -206,7 +206,7 @@ pub fn generate_horner_fold(fields: &[(&Type, TokenStream, Option<TokenStream>)]
     }
 }
 
-pub fn generate_static_view_horner_fold(
+pub fn generate_static_cursor_horner_fold(
     field_types: &[&Type],
     val_exprs: &[TokenStream],
 ) -> TokenStream {
@@ -224,18 +224,18 @@ pub fn generate_static_view_horner_fold(
         index_expr = quote! {
             (#index_expr)
                 .checked_mul(#card)
-                .expect("StrideView: Horner fold index overflow")
+                .expect("StrideCursor: Horner fold index overflow")
                 .checked_add(#val_expr)
-                .expect("StrideView: Horner fold index overflow")
+                .expect("StrideCursor: Horner fold index overflow")
         };
     }
     index_expr
 }
 
-pub fn generate_view_mixed_radix(
+pub fn generate_cursor_mixed_radix(
     read_accessors: &[TokenStream],
     mut_accessors: &[TokenStream],
-) -> ViewRadixResult {
+) -> CursorRadixResult {
     let krate = stride_index_crate();
     let mut dynamic_horner = quote! { 0usize };
     let mut dynamic_card_product = quote! { 1usize };
@@ -243,30 +243,30 @@ pub fn generate_view_mixed_radix(
     for acc in read_accessors {
         dynamic_horner = quote! {
             (#dynamic_horner)
-                .checked_mul(#krate::StrideView::size(#acc))
-                .expect("StrideView: Mixed radix index overflow")
-                .checked_add(#krate::StrideView::index(#acc))
-                .expect("StrideView: Mixed radix index overflow")
+                .checked_mul(#krate::StrideCursor::size(#acc))
+                .expect("StrideCursor: Mixed radix index overflow")
+                .checked_add(#krate::StrideCursor::index(#acc))
+                .expect("StrideCursor: Mixed radix index overflow")
         };
         dynamic_card_product = quote! {
             (#dynamic_card_product)
-                .checked_mul(#krate::StrideView::size(#acc))
-                .expect("StrideView: Mixed radix cardinality overflow")
+                .checked_mul(#krate::StrideCursor::size(#acc))
+                .expect("StrideCursor: Mixed radix cardinality overflow")
         };
     }
 
     let rev_mut: Vec<_> = mut_accessors.iter().rev().collect();
     let set_stmts = quote! {
         #(
-            let field_size = #krate::StrideView::size(#rev_mut);
+            let field_size = #krate::StrideCursor::size(#rev_mut);
             if field_size > 0 {
-                #krate::StrideView::set(#rev_mut, state % field_size);
+                #krate::StrideCursor::set(#rev_mut, state % field_size);
                 state /= field_size;
             }
         )*
     };
 
-    ViewRadixResult {
+    CursorRadixResult {
         index_expr: dynamic_horner,
         card_product_expr: dynamic_card_product,
         set_stmts,
@@ -310,8 +310,8 @@ pub fn to_snake_case(s: &str) -> String {
     result
 }
 
-pub fn emit_view_boilerplate(
-    view_name: &Ident,
+pub fn emit_cursor_boilerplate(
+    cursor_name: &Ident,
     impl_generics: &TokenStream,
     ty_generics: &TokenStream,
     where_clause: &Option<TokenStream>,
@@ -319,21 +319,21 @@ pub fn emit_view_boilerplate(
     eq_body: &TokenStream,
 ) -> TokenStream {
     quote! {
-        impl #impl_generics ::core::marker::Copy for #view_name #ty_generics #where_clause {}
-        impl #impl_generics ::core::clone::Clone for #view_name #ty_generics #where_clause {
+        impl #impl_generics ::core::marker::Copy for #cursor_name #ty_generics #where_clause {}
+        impl #impl_generics ::core::clone::Clone for #cursor_name #ty_generics #where_clause {
             #[inline(always)]
             fn clone(&self) -> Self {
                 *self
             }
         }
 
-        impl #impl_generics ::core::fmt::Debug for #view_name #ty_generics #where_clause {
+        impl #impl_generics ::core::fmt::Debug for #cursor_name #ty_generics #where_clause {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 #debug_body
             }
         }
 
-        impl #impl_generics ::core::cmp::PartialEq for #view_name #ty_generics #where_clause {
+        impl #impl_generics ::core::cmp::PartialEq for #cursor_name #ty_generics #where_clause {
             fn eq(&self, other: &Self) -> ::core::primitive::bool {
                 #eq_body
             }
@@ -342,7 +342,7 @@ pub fn emit_view_boilerplate(
 }
 
 pub fn emit_variant_debug_arm(
-    view_name: &Ident,
+    cursor_name: &Ident,
     var_ident: &Ident,
     container: &ContainerFields,
     fields: &[FieldBinding],
@@ -351,9 +351,9 @@ pub fn emit_variant_debug_arm(
     let var_name_str = var_ident.to_string();
     if container.is_unit() {
         if is_dynamic {
-            quote! { #view_name::#var_ident { .. } => f.write_str(#var_name_str) }
+            quote! { #cursor_name::#var_ident { .. } => f.write_str(#var_name_str) }
         } else {
-            quote! { #view_name::#var_ident => f.write_str(#var_name_str) }
+            quote! { #cursor_name::#var_ident => f.write_str(#var_name_str) }
         }
     } else if container.is_named() {
         let orig_ids: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
@@ -368,7 +368,7 @@ pub fn emit_variant_debug_arm(
             .collect();
 
         quote! {
-            #view_name::#var_ident { #(#orig_ids: #val_ids),*, .. } => {
+            #cursor_name::#var_ident { #(#orig_ids: #val_ids),*, .. } => {
                 f.debug_struct(#var_name_str)
                     #(#debug_fields)*
                     .finish()
@@ -380,7 +380,7 @@ pub fn emit_variant_debug_arm(
 
         if is_dynamic {
             quote! {
-                #view_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => {
+                #cursor_name::#var_ident ( #(#val_ids,)* _offset, _total, _spec ) => {
                     f.debug_tuple(#var_name_str)
                         #(#debug_fields)*
                         .finish()
@@ -388,7 +388,7 @@ pub fn emit_variant_debug_arm(
             }
         } else {
             quote! {
-                #view_name::#var_ident ( #(#val_ids),* ) => {
+                #cursor_name::#var_ident ( #(#val_ids),* ) => {
                     f.debug_tuple(#var_name_str)
                         #(#debug_fields)*
                         .finish()
@@ -399,7 +399,7 @@ pub fn emit_variant_debug_arm(
 }
 
 pub fn emit_variant_eq_arm(
-    view_name: &Ident,
+    cursor_name: &Ident,
     var_ident: &Ident,
     container: &ContainerFields,
     fields: &[FieldBinding],
@@ -407,9 +407,9 @@ pub fn emit_variant_eq_arm(
 ) -> TokenStream {
     if container.is_unit() {
         if is_dynamic {
-            quote! { (#view_name::#var_ident { .. }, #view_name::#var_ident { .. }) => true }
+            quote! { (#cursor_name::#var_ident { .. }, #cursor_name::#var_ident { .. }) => true }
         } else {
-            quote! { (#view_name::#var_ident, #view_name::#var_ident) => true }
+            quote! { (#cursor_name::#var_ident, #cursor_name::#var_ident) => true }
         }
     } else if container.is_named() {
         let orig_ids: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
@@ -429,8 +429,8 @@ pub fn emit_variant_eq_arm(
 
         quote! {
             (
-                #view_name::#var_ident { #(#orig_ids: #eq_lhs),*, .. },
-                #view_name::#var_ident { #(#orig_ids: #eq_rhs),*, .. }
+                #cursor_name::#var_ident { #(#orig_ids: #eq_lhs),*, .. },
+                #cursor_name::#var_ident { #(#orig_ids: #eq_rhs),*, .. }
             ) => true #(&& #comps)*
         }
     } else {
@@ -451,15 +451,15 @@ pub fn emit_variant_eq_arm(
         if is_dynamic {
             quote! {
                 (
-                    #view_name::#var_ident ( #(#eq_lhs,)* _l_offset, _l_total, _l_spec ),
-                    #view_name::#var_ident ( #(#eq_rhs,)* _r_offset, _r_total, _r_spec )
+                    #cursor_name::#var_ident ( #(#eq_lhs,)* _l_offset, _l_total, _l_spec ),
+                    #cursor_name::#var_ident ( #(#eq_rhs,)* _r_offset, _r_total, _r_spec )
                 ) => true #(&& #comps)*
             }
         } else {
             quote! {
                 (
-                    #view_name::#var_ident ( #(#eq_lhs),* ),
-                    #view_name::#var_ident ( #(#eq_rhs),* )
+                    #cursor_name::#var_ident ( #(#eq_lhs),* ),
+                    #cursor_name::#var_ident ( #(#eq_rhs),* )
                 ) => true #(&& #comps)*
             }
         }

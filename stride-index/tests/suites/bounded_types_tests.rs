@@ -2,7 +2,7 @@
 mod tests {
     use stride_index::helpers::{dynamic_decode_step, static_decode_step};
     use stride_index::primitives::*;
-    use stride_index::{DynStrideIndex, StrideIndex, StrideView};
+    use stride_index::{DynStrideIndex, StrideCursor, StrideIndex};
 
     #[test]
     fn test_single_value_bounds() {
@@ -28,19 +28,19 @@ mod tests {
     }
 
     #[test]
-    fn test_stride_view_set_clamping() {
-        let mut static_view = BoundedUsize::<5>::new(2);
-        assert_eq!(static_view.index(), 2);
-        assert!(static_view.try_set(4).is_ok());
-        assert_eq!(static_view.index(), 4);
-        assert!(static_view.try_set(100).is_err());
-        static_view.set_clamped(100);
-        assert_eq!(static_view.index(), 4);
+    fn test_stride_cursor_set_clamping() {
+        let mut static_cursor = BoundedUsize::<5>::new(2);
+        assert_eq!(static_cursor.index(), 2);
+        assert!(static_cursor.try_set(4).is_ok());
+        assert_eq!(static_cursor.index(), 4);
+        assert!(static_cursor.try_set(100).is_err());
+        static_cursor.set_clamped(100);
+        assert_eq!(static_cursor.index(), 4);
 
-        let mut dyn_view = DynBoundedUsize::new(1, 3);
-        assert!(dyn_view.try_set(100).is_err());
-        dyn_view.set_clamped(100);
-        assert_eq!(dyn_view.index(), 2);
+        let mut dyn_cursor = DynBoundedUsize::new(1, 3);
+        assert!(dyn_cursor.try_set(100).is_err());
+        dyn_cursor.set_clamped(100);
+        assert_eq!(dyn_cursor.index(), 2);
     }
 
     #[test]

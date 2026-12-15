@@ -1,6 +1,6 @@
 // stride-index/src/primitives/boundedusize.rs
 
-use crate::{DynStrideIndex, StrideIndex, StrideView};
+use crate::{DynStrideIndex, StrideCursor, StrideIndex};
 use core::cmp::Ordering;
 use core::ops::Range;
 
@@ -68,7 +68,7 @@ impl<const CARDINALITY: usize> BoundedUsize<CARDINALITY> {
 }
 
 impl<const CARDINALITY: usize> StrideIndex for BoundedUsize<CARDINALITY> {
-    type View = Self;
+    type Cursor = Self;
     const CARDINALITY: usize = CARDINALITY;
 
     #[inline(always)]
@@ -87,7 +87,7 @@ impl<const CARDINALITY: usize> StrideIndex for BoundedUsize<CARDINALITY> {
     }
 }
 
-impl<const CARDINALITY: usize> StrideView for BoundedUsize<CARDINALITY> {
+impl<const CARDINALITY: usize> StrideCursor for BoundedUsize<CARDINALITY> {
     type Item = Self;
     type Spec = ();
 
@@ -147,7 +147,7 @@ impl<const CARDINALITY: usize> From<usize> for BoundedUsize<CARDINALITY> {
     }
 }
 
-/// A zero-cost, runtime-bounded index wrapper designed for dynamic Views.
+/// A zero-cost, runtime-bounded index wrapper designed for dynamic cursors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DynBoundedUsize {
@@ -209,7 +209,7 @@ impl DynBoundedUsize {
     }
 }
 
-impl StrideView for DynBoundedUsize {
+impl StrideCursor for DynBoundedUsize {
     type Item = Self;
     type Spec = usize;
 
@@ -262,7 +262,7 @@ impl DynStrideIndex for DynBoundedUsize {
     /// The spec IS the cardinality — the leg's whole domain is
     /// `0..cardinality`, so a bare `usize` carries every bound.
     type Spec = usize;
-    type View = DynBoundedUsize;
+    type Cursor = DynBoundedUsize;
 
     #[inline(always)]
     fn cardinality(spec: &Self::Spec) -> usize {

@@ -2,43 +2,43 @@ use core::ops::{Bound, Range, RangeBounds};
 
 /// A self-contained, copyable cursor over an indexed type's flat `usize` coordinate space.
 ///
-/// Every `StrideView` knows its domain [`Item`](Self::Item) and runtime [`Spec`](Self::Spec)
+/// Every `StrideCursor` knows its domain [`Item`](Self::Item) and runtime [`Spec`](Self::Spec)
 /// (`()` for static types), enabling in-place coordinate updates, direct domain decoding via
 /// [`item()`](Self::item), domain mutation via [`set_item()`](Self::set_item), and O(1) range
 /// queries without threading `&spec` through call sites.
-pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync + 'static {
-    /// The domain type this view indexes and decodes to.
+pub trait StrideCursor: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync + 'static {
+    /// The domain type this cursor indexes and decodes to.
     type Item: crate::DynStrideIndex<Spec = Self::Spec>;
-    /// The runtime spec parameterizing this view (`()` for static types).
+    /// The runtime spec parameterizing this cursor (`()` for static types).
     type Spec: Copy + core::fmt::Debug + PartialEq + Eq + core::hash::Hash + Send + Sync + 'static;
 
     // --- Required Methods ---
 
-    /// Constructs a view positioned at `item` under `spec`.
+    /// Constructs a cursor positioned at `item` under `spec`.
     fn from_item(item: &Self::Item, spec: Self::Spec) -> Self;
 
-    /// Constructs a view positioned at `index` under `spec`, `debug_assert!`ing that
+    /// Constructs a cursor positioned at `index` under `spec`, `debug_assert!`ing that
     /// `index < cardinality(&spec)`.
     fn from_index(index: usize, spec: Self::Spec) -> Self;
 
-    /// Returns the runtime spec held by this view (`()` for static types).
+    /// Returns the runtime spec held by this cursor (`()` for static types).
     fn spec(&self) -> Self::Spec;
 
     /// Computes the flat scalar index offset.
     fn index(&self) -> usize;
 
-    /// Returns the valid range `0..cardinality` for this view.
+    /// Returns the valid range `0..cardinality` for this cursor.
     fn range(&self) -> Range<usize>;
 
-    /// Updates the view's value in-place, `debug_assert!`ing that `val < self.size()`.
+    /// Updates the cursor's value in-place, `debug_assert!`ing that `val < self.size()`.
     fn set(&mut self, val: usize);
 
-    /// Decodes the current view position back into its domain value.
+    /// Decodes the current cursor position back into its domain value.
     fn item(&self) -> Self::Item;
 
     // --- Provided Default Methods ---
 
-    /// Fallibly constructs a view positioned at `index`, returning `Err` if `index >= cardinality`.
+    /// Fallibly constructs a cursor positioned at `index`, returning `Err` if `index >= cardinality`.
     #[inline(always)]
     fn try_from_index(
         index: usize,
@@ -52,7 +52,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         }
     }
 
-    /// Constructs a view positioned at index `0`, or `None` if `cardinality(&spec) == 0`.
+    /// Constructs a cursor positioned at index `0`, or `None` if `cardinality(&spec) == 0`.
     #[inline(always)]
     fn head(spec: Self::Spec) -> Option<Self> {
         if <Self::Item as crate::DynStrideIndex>::cardinality(&spec) == 0 {
@@ -62,7 +62,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         }
     }
 
-    /// Updates the view's value in-place, returning `Err` if `val >= self.size()`.
+    /// Updates the cursor's value in-place, returning `Err` if `val >= self.size()`.
     #[inline(always)]
     fn try_set(&mut self, val: usize) -> Result<(), crate::IndexOutOfBoundsError> {
         let card = self.size();
@@ -77,7 +77,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         }
     }
 
-    /// Updates the view's value in-place, clamping to valid range boundaries.
+    /// Updates the cursor's value in-place, clamping to valid range boundaries.
     #[inline(always)]
     fn set_clamped(&mut self, val: usize) {
         let card = self.size();
@@ -87,7 +87,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         self.set(val.min(card - 1));
     }
 
-    /// Updates the view's position directly from a domain value, `debug_assert!`ing that the
+    /// Updates the cursor's position directly from a domain value, `debug_assert!`ing that the
     /// resulting index is in bounds (`< self.size()`).
     #[inline(always)]
     fn set_item(&mut self, item: &Self::Item) {
@@ -96,7 +96,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         self.set(idx);
     }
 
-    /// Updates the view's position from a domain value, returning `Err` if the resulting
+    /// Updates the cursor's position from a domain value, returning `Err` if the resulting
     /// index is out of bounds (`>= self.size()`).
     #[inline(always)]
     fn try_set_item(&mut self, item: &Self::Item) -> Result<(), crate::IndexOutOfBoundsError> {
@@ -105,7 +105,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         self.try_set(idx)
     }
 
-    /// Updates the view's position from a domain value, clamping the resulting index to
+    /// Updates the cursor's position from a domain value, clamping the resulting index to
     /// `0..self.size()`.
     #[inline(always)]
     fn set_item_clamped(&mut self, item: &Self::Item) {
@@ -114,14 +114,14 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
         self.set_clamped(idx);
     }
 
-    /// Returns the total size (cardinality) of this view.
+    /// Returns the total size (cardinality) of this cursor.
     #[inline(always)]
     fn size(&self) -> usize {
         let r = self.range();
         r.end.saturating_sub(r.start)
     }
 
-    /// Returns `true` if the view space has zero elements.
+    /// Returns `true` if the cursor space has zero elements.
     #[inline(always)]
     fn is_empty(&self) -> bool {
         self.size() == 0
@@ -161,7 +161,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
     /// Returns a zero-allocation iterator yielding updated copies of `self` as `axis` sweeps
     /// across its full `0..size()` range.
     #[inline(always)]
-    fn sweep<C: StrideView>(
+    fn sweep<C: StrideCursor>(
         mut self,
         mut axis: impl FnMut(&mut Self) -> &mut C,
     ) -> impl DoubleEndedIterator<Item = Self> + ExactSizeIterator {
@@ -176,7 +176,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
     /// Returns a zero-allocation iterator yielding updated copies of `self` as `axis` sweeps
     /// across `range` (clamped to `0..axis.size()`).
     #[inline(always)]
-    fn sweep_range<C: StrideView>(
+    fn sweep_range<C: StrideCursor>(
         mut self,
         mut axis: impl FnMut(&mut Self) -> &mut C,
         range: Range<usize>,
@@ -193,7 +193,7 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
     /// Returns a zero-allocation iterator yielding updated copies of `self` as `axis` sweeps
     /// across a domain-value range (`a..b`, `a..=b`, `a..`, `..=b`, `..`).
     #[inline(always)]
-    fn sweep_items<C: StrideView>(
+    fn sweep_items<C: StrideCursor>(
         mut self,
         mut axis: impl FnMut(&mut Self) -> &mut C,
         bounds: impl RangeBounds<C::Item>,
@@ -203,16 +203,16 @@ pub trait StrideView: Copy + Clone + core::fmt::Debug + PartialEq + Send + Sync 
     }
 }
 
-/// A [`StrideView`] whose last (trailing) field is guaranteed to be contiguous (stride 1).
+/// A [`StrideCursor`] whose last (trailing) field is guaranteed to be contiguous (stride 1).
 ///
 /// Automatically implemented by `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]`
 /// for non-empty structs. Because the trailing field is fixed at compile time,
-/// [`trailing_range`](TrailingView::trailing_range) cannot be misused with a non-trailing field.
-pub trait TrailingView: StrideView {
-    /// The view type of the trailing (stride-1) field.
-    type Trailing: StrideView;
+/// [`trailing_range`](TrailingCursor::trailing_range) cannot be misused with a non-trailing field.
+pub trait TrailingCursor: StrideCursor {
+    /// The cursor type of the trailing (stride-1) field.
+    type Trailing: StrideCursor;
 
-    /// Returns a reference to the trailing (stride-1) child view.
+    /// Returns a reference to the trailing (stride-1) child cursor.
     fn trailing(&self) -> &Self::Trailing;
 
     /// Returns the contiguous flat index range for the trailing (stride-1) field
@@ -228,52 +228,52 @@ pub trait TrailingView: StrideView {
     }
 }
 
-/// Extension trait for chaining [`StrideView::sweep`], [`StrideView::sweep_range`], and
-/// [`StrideView::sweep_items`] directly on any `Iterator<Item = V>` without writing
-/// `.flat_map(|v| v.sweep(...))`.
-pub trait SweepExt<V: StrideView>: Iterator<Item = V> + Sized {
-    /// Sweeps `axis` across its full `0..size()` range for every view yielded by `self`.
+/// Extension trait for chaining [`StrideCursor::sweep`], [`StrideCursor::sweep_range`], and
+/// [`StrideCursor::sweep_items`] directly on any `Iterator<Item = C>` without writing
+/// `.flat_map(|c| c.sweep(...))`.
+pub trait SweepExt<C: StrideCursor>: Iterator<Item = C> + Sized {
+    /// Sweeps `axis` across its full `0..size()` range for every cursor yielded by `self`.
     #[inline(always)]
-    fn sweep<C: StrideView>(
+    fn sweep<Child: StrideCursor>(
         self,
-        axis: impl FnMut(&mut V) -> &mut C + Copy,
-    ) -> impl Iterator<Item = V> {
-        self.flat_map(move |v| v.sweep(axis))
+        axis: impl FnMut(&mut C) -> &mut Child + Copy,
+    ) -> impl Iterator<Item = C> {
+        self.flat_map(move |c| c.sweep(axis))
     }
 
-    /// Sweeps `axis` across `range` (clamped to `0..axis.size()`) for every view yielded by `self`.
+    /// Sweeps `axis` across `range` (clamped to `0..axis.size()`) for every cursor yielded by `self`.
     #[inline(always)]
-    fn sweep_range<C: StrideView>(
+    fn sweep_range<Child: StrideCursor>(
         self,
-        axis: impl FnMut(&mut V) -> &mut C + Copy,
+        axis: impl FnMut(&mut C) -> &mut Child + Copy,
         range: Range<usize>,
-    ) -> impl Iterator<Item = V> {
-        self.flat_map(move |v| v.sweep_range(axis, range.clone()))
+    ) -> impl Iterator<Item = C> {
+        self.flat_map(move |c| c.sweep_range(axis, range.clone()))
     }
 
-    /// Sweeps `axis` across a domain-value range for every view yielded by `self`.
+    /// Sweeps `axis` across a domain-value range for every cursor yielded by `self`.
     #[inline(always)]
-    fn sweep_items<C: StrideView>(
+    fn sweep_items<Child: StrideCursor>(
         self,
-        axis: impl FnMut(&mut V) -> &mut C + Copy,
-        bounds: impl RangeBounds<C::Item> + Clone,
-    ) -> impl Iterator<Item = V> {
-        self.flat_map(move |v| v.sweep_items(axis, bounds.clone()))
+        axis: impl FnMut(&mut C) -> &mut Child + Copy,
+        bounds: impl RangeBounds<Child::Item> + Clone,
+    ) -> impl Iterator<Item = C> {
+        self.flat_map(move |c| c.sweep_items(axis, bounds.clone()))
     }
 
-    /// Yields the contiguous [`trailing_range`](TrailingView::trailing_range) for every view
+    /// Yields the contiguous [`trailing_range`](TrailingCursor::trailing_range) for every cursor
     /// yielded by `self`.
     ///
-    /// Useful for mutable slice loops (`for r in view.sweep(...).trailing_ranges() { data[r].fill(0); }`).
+    /// Useful for mutable slice loops (`for r in cursor.sweep(...).trailing_ranges() { data[r].fill(0); }`).
     #[inline(always)]
     fn trailing_ranges(self) -> impl Iterator<Item = Range<usize>>
     where
-        V: TrailingView,
+        C: TrailingCursor,
     {
-        self.map(|v| v.trailing_range())
+        self.map(|c| c.trailing_range())
     }
 
-    /// Yields the contiguous trailing slice `&data[v.trailing_range()]` for every view
+    /// Yields the contiguous trailing slice `&data[c.trailing_range()]` for every cursor
     /// yielded by `self`.
     ///
     /// Pair with [`.flatten()`](Iterator::flatten) for element-wise reductions, or map over
@@ -281,16 +281,16 @@ pub trait SweepExt<V: StrideView>: Iterator<Item = V> + Sized {
     #[inline(always)]
     fn trailing_slices<'a, T>(self, data: &'a [T]) -> impl Iterator<Item = &'a [T]>
     where
-        V: TrailingView,
+        C: TrailingCursor,
     {
-        self.map(|v| &data[v.trailing_range()])
+        self.map(|c| &data[c.trailing_range()])
     }
 }
 
-impl<V: StrideView, I: Iterator<Item = V>> SweepExt<V> for I {}
+impl<C: StrideCursor, I: Iterator<Item = C>> SweepExt<C> for I {}
 
-/// Convenience constructors for static [`StrideView`]s (`Spec = ()`) so callers never pass `()`.
-pub trait StaticView: StrideView<Spec = ()> {
+/// Convenience constructors for static [`StrideCursor`]s (`Spec = ()`) so callers never pass `()`.
+pub trait StaticCursor: StrideCursor<Spec = ()> {
     #[inline(always)]
     fn from_static(item: &Self::Item) -> Self {
         Self::from_item(item, ())
@@ -312,10 +312,10 @@ pub trait StaticView: StrideView<Spec = ()> {
     }
 }
 
-impl<V: StrideView<Spec = ()>> StaticView for V {}
+impl<C: StrideCursor<Spec = ()>> StaticCursor for C {}
 
 // Unit implementation for ()
-impl StrideView for () {
+impl StrideCursor for () {
     type Item = ();
     type Spec = ();
 

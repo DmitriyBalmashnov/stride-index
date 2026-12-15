@@ -4,10 +4,10 @@ Most composite types should just use `#[derive(StrideIndex)]` or `#[derive(DynSt
 
 ## 1. Manual `StrideIndex` (Compile-Time Bounds)
 
-Implement [`StrideIndex`](crate::StrideIndex) and reuse [`FlatView<Self>`](crate::FlatView) as your `View` type so you get a zero-cost single-`usize` [`StrideView`](crate::StrideView) for free (`to_view`, `head_view`, and `iter` are all provided automatically):
+Implement [`StrideIndex`](crate::StrideIndex) and reuse [`FlatCursor<Self>`](crate::FlatCursor) as your `Cursor` type so you get a zero-cost single-`usize` [`StrideCursor`](crate::StrideCursor) for free (`to_cursor`, `head_cursor`, and `iter` are all provided automatically):
 
 ```rust
-use stride_index::{FlatView, StrideIndex};
+use stride_index::{FlatCursor, StrideIndex};
 
 /// A 4-bit unsigned value (`0..=15`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,7 +23,7 @@ impl Nibble {
 }
 
 impl StrideIndex for Nibble {
-    type View = FlatView<Self>;
+    type Cursor = FlatCursor<Self>;
     const CARDINALITY: usize = 16;
 
     #[inline(always)]
@@ -40,17 +40,17 @@ impl StrideIndex for Nibble {
 ```
 
 Once `StrideIndex` is implemented:
-- `try_from_index` (fallible), `from_index_clamped`, `to_view`, `head_view`, and `iter` come for free.
+- `try_from_index` (fallible), `from_index_clamped`, `to_cursor`, `head_cursor`, and `iter` come for free.
 - `DynStrideIndex<Spec = ()>` is implemented automatically via the blanket impl, so `Nibble` can be used inside both `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]` containers.
 
 ---
 
 ## 2. Manual `DynStrideIndex` (Runtime Bounds)
 
-For a leaf type whose domain depends on a runtime `Spec`, implement [`DynStrideIndex`](crate::DynStrideIndex) and reuse [`FlatView<Self>`](crate::FlatView) as your `View` type. Your `Spec` must satisfy `Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`:
+For a leaf type whose domain depends on a runtime `Spec`, implement [`DynStrideIndex`](crate::DynStrideIndex) and reuse [`FlatCursor<Self>`](crate::FlatCursor) as your `Cursor` type. Your `Spec` must satisfy `Copy + Debug + PartialEq + Eq + Hash + Send + Sync + 'static`:
 
 ```rust
-use stride_index::{DynStrideIndex, FlatView};
+use stride_index::{DynStrideIndex, FlatCursor};
 
 /// A runtime-bounded 0-based tile ID (`0..count`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,7 +63,7 @@ pub struct TileSetSpec {
 
 impl DynStrideIndex for TileId {
     type Spec = TileSetSpec;
-    type View = FlatView<Self>;
+    type Cursor = FlatCursor<Self>;
 
     #[inline(always)]
     fn cardinality(spec: &Self::Spec) -> usize {
@@ -83,6 +83,6 @@ impl DynStrideIndex for TileId {
 }
 ```
 
-`TileId` can now be embedded directly in any `#[derive(DynStrideIndex)]` struct or enum alongside other static or dynamic fields, and its `FlatView<TileId>` retains `TileSetSpec` so `view.item()` and `view.set_item(&tile)` work without threading `&spec`.
+`TileId` can now be embedded directly in any `#[derive(DynStrideIndex)]` struct or enum alongside other static or dynamic fields, and its `FlatCursor<TileId>` retains `TileSetSpec` so `cursor.item()` and `cursor.set_item(&tile)` work without threading `&spec`.
 
 > **Note (`serde` feature):** When `stride-index`'s `serde` feature is enabled, `#[derive(DynStrideIndex)]` automatically derives `Serialize` and `Deserialize` on generated `*Spec` types. If your custom `DynStrideIndex` type is embedded inside a derived dynamic struct or enum, derive `Serialize` and `Deserialize` on your custom `Spec` as well (e.g. `#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]`).

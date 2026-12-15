@@ -1,6 +1,6 @@
 // stride-index/src/primitives/binnedfloat.rs
 
-use crate::{FlatView, IndexOutOfBoundsError, StrideIndex};
+use crate::{FlatCursor, IndexOutOfBoundsError, StrideIndex};
 use core::marker::PhantomData;
 
 /// Compile-time inclusive bounds (`MIN..=MAX`) for a [`BinnedFloat`] domain.
@@ -184,7 +184,7 @@ where
     T: BinnedFloatScalar<B, BINS>,
     B: FloatBounds<T> + 'static,
 {
-    type View = FlatView<Self>;
+    type Cursor = FlatCursor<Self>;
     const CARDINALITY: usize = BINS;
 
     #[inline(always)]

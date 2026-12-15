@@ -1,7 +1,7 @@
-//! 3D Voxel chunk indexing + interior subview traversal using `sweep`, `sweep_range`, and `trailing_slices`.
+//! 3D Voxel chunk indexing + interior slice traversal using `sweep`, `sweep_range`, and `trailing_slices`.
 
 use stride_index::{
-    StaticView, StrideIndex, StrideView, SweepExt, ViewOf, primitives::BoundedI32,
+    CursorOf, StaticCursor, StrideCursor, StrideIndex, SweepExt, primitives::BoundedI32,
 };
 
 // 16 x 32 x 16 voxel chunk (8,192 blocks)
@@ -32,11 +32,11 @@ fn main() {
     assert_eq!(chunk[coord.index()], BlockType::Stone);
     assert_eq!(VoxelCoord::from_index(coord.index()), coord);
 
-    // Walk only the interior x-slice (1..15) in cache order — no `mut view`, no manual `set`:
-    let view = ViewOf::<VoxelCoord>::static_head().unwrap();
-    let stone_count = view
-        .sweep_range(|v| &mut v.x, 1..15)
-        .sweep(|v| &mut v.y)
+    // Walk only the interior x-slice (1..15) in cache order — no `mut cursor`, no manual `set`:
+    let cursor = CursorOf::<VoxelCoord>::static_head().unwrap();
+    let stone_count = cursor
+        .sweep_range(|c| &mut c.x, 1..15)
+        .sweep(|c| &mut c.y)
         .trailing_slices(&chunk)
         .flatten()
         .filter(|&&block| block == BlockType::Stone)

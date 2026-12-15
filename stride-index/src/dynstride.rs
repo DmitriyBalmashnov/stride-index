@@ -1,7 +1,7 @@
 #![doc = include_str!("../docs/dynstride.md")]
 
+use crate::cursor::StrideCursor;
 use crate::stride::StrideIndex;
-use crate::view::StrideView;
 
 /// A runtime-parameterized bijection between a structured Rust type and a contiguous
 /// `0..Self::cardinality(spec)` index range.
@@ -10,7 +10,7 @@ use crate::view::StrideView;
 /// allowing static and dynamic fields to compose freely inside `#[derive(DynStrideIndex)]` types.
 pub trait DynStrideIndex: Sized + 'static {
     type Spec: Copy + core::fmt::Debug + PartialEq + Eq + core::hash::Hash + Send + Sync + 'static;
-    type View: StrideView<Item = Self, Spec = Self::Spec>;
+    type Cursor: StrideCursor<Item = Self, Spec = Self::Spec>;
 
     fn cardinality(spec: &Self::Spec) -> usize;
     fn index_with(&self, spec: &Self::Spec) -> usize;
@@ -47,16 +47,16 @@ pub trait DynStrideIndex: Sized + 'static {
         Self::from_index_with(clamped, spec)
     }
 
-    /// Creates a [`StrideView`] cursor positioned at `self` under `spec`.
+    /// Creates a [`StrideCursor`] positioned at `self` under `spec`.
     #[inline(always)]
-    fn to_view_with(&self, spec: &Self::Spec) -> Self::View {
-        Self::View::from_item(self, *spec)
+    fn to_cursor_with(&self, spec: &Self::Spec) -> Self::Cursor {
+        Self::Cursor::from_item(self, *spec)
     }
 
-    /// Returns a view positioned at index `0` under `spec`, or `None` if `cardinality(spec) == 0`.
+    /// Returns a cursor positioned at index `0` under `spec`, or `None` if `cardinality(spec) == 0`.
     #[inline(always)]
-    fn head_view_with(spec: &Self::Spec) -> Option<Self::View> {
-        Self::View::head(*spec)
+    fn head_cursor_with(spec: &Self::Spec) -> Option<Self::Cursor> {
+        Self::Cursor::head(*spec)
     }
 
     /// Returns a zero-allocation iterator over every value in `0..Self::cardinality(&spec)`.
@@ -135,7 +135,7 @@ impl<T: DynStrideIndex> core::iter::FusedIterator for DynStrideIter<T> {}
 // Blanket implementation adapting any StrideIndex to DynStrideIndex
 impl<T: StrideIndex> DynStrideIndex for T {
     type Spec = ();
-    type View = T::View;
+    type Cursor = T::Cursor;
 
     #[inline(always)]
     fn cardinality(_: &()) -> usize {
@@ -158,7 +158,7 @@ impl<T: StrideIndex> DynStrideIndex for T {
         StrideIndex::from_index_clamped(idx)
     }
     #[inline(always)]
-    fn to_view_with(&self, _: &()) -> Self::View {
-        StrideIndex::to_view(self)
+    fn to_cursor_with(&self, _: &()) -> Self::Cursor {
+        StrideIndex::to_cursor(self)
     }
 }

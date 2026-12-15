@@ -1,6 +1,6 @@
 use rstest::rstest;
 use stride_index::{
-    DynStrideIndex, StrideIndex, StrideView, binned_f64,
+    DynStrideIndex, StrideCursor, StrideIndex, binned_f64,
     primitives::{BoundedI32, DynBoundedI32, DynBoundedI32Spec},
 };
 
@@ -89,7 +89,7 @@ enum DynamicNestedEnum {
 // =========================================================================
 // Law Assertions
 
-/// Verifies that the MultiIndex and View implementations for a static type form
+/// Verifies that the MultiIndex and Cursor implementations for a static type form
 /// a mathematically sound bijection across its entire state space.
 fn assert_multi_index_laws<T>()
 where
@@ -122,37 +122,38 @@ where
             std::any::type_name::<T>()
         );
 
-        // 3. View consistency & roundtrip
-        let mut view = value.to_view();
+        // 3. Cursor consistency & roundtrip
+        let mut cursor = value.to_cursor();
         assert_eq!(
-            view.index(),
+            cursor.index(),
             expected_index,
-            "View::index() mismatch for index {} on {}",
+            "Cursor::index() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<T>()
         );
         assert_eq!(
-            view.range(),
+            cursor.range(),
             0..T::CARDINALITY,
-            "View::range() mismatch on {}",
+            "Cursor::range() mismatch on {}",
             std::any::type_name::<T>()
         );
         assert_eq!(
-            view.item(),
+            cursor.item(),
             value,
-            "view.item() mismatch for index {} on {}",
+            "cursor.item() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<T>()
         );
 
-        // 4. In-place View mutation (StrideView::set)
+        // 4. In-place Cursor mutation (StrideCursor::set)
         let target_idx = (expected_index + 1) % T::CARDINALITY;
-        view.try_set(target_idx)
+        cursor
+            .try_set(target_idx)
             .expect("Valid target index within bounds");
         assert_eq!(
-            view.index(),
+            cursor.index(),
             target_idx,
-            "View::set() failed to update index on {}",
+            "Cursor::set() failed to update index on {}",
             std::any::type_name::<T>()
         );
 
@@ -167,7 +168,7 @@ where
     }
 }
 
-/// Verifies that the DynStrideIndex and View implementations for a dynamic type
+/// Verifies that the DynStrideIndex and Cursor implementations for a dynamic type
 /// form a mathematically sound bijection across the state space defined by `spec`.
 fn assert_multi_index_laws_from_spec<V, S>(spec: &S)
 where
@@ -203,43 +204,44 @@ where
             std::any::type_name::<V>()
         );
 
-        // 3. View consistency & roundtrip
-        let mut view = value.to_view_with(spec);
+        // 3. Cursor consistency & roundtrip
+        let mut cursor = value.to_cursor_with(spec);
         assert_eq!(
-            view.index(),
+            cursor.index(),
             expected_index,
-            "View::index() mismatch for index {} on {}",
+            "Cursor::index() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<V>()
         );
         assert_eq!(
-            view.range(),
+            cursor.range(),
             0..card,
-            "View::range() mismatch on {}",
+            "Cursor::range() mismatch on {}",
             std::any::type_name::<V>()
         );
         assert_eq!(
-            view.item(),
+            cursor.item(),
             value,
-            "view.item() mismatch for index {} on {}",
+            "cursor.item() mismatch for index {} on {}",
             expected_index,
             std::any::type_name::<V>()
         );
 
-        // 4. In-place View mutation (StrideView::set, including cross-variant transitions)
+        // 4. In-place Cursor mutation (StrideCursor::set, including cross-variant transitions)
         let target_idx = (expected_index + 1) % card;
-        view.try_set(target_idx)
+        cursor
+            .try_set(target_idx)
             .expect("Valid target index within bounds");
         assert_eq!(
-            view.index(),
+            cursor.index(),
             target_idx,
-            "View::set() failed to update index on {}",
+            "Cursor::set() failed to update index on {}",
             std::any::type_name::<V>()
         );
         assert_eq!(
-            view.item(),
+            cursor.item(),
             V::from_index_with(target_idx, spec),
-            "view.item() after View::set() mismatch on {}",
+            "cursor.item() after Cursor::set() mismatch on {}",
             std::any::type_name::<V>()
         );
 
@@ -301,12 +303,12 @@ fn test_dynamic_3d_space_laws() {
     assert_eq!(Dynamic3DSpace::cardinality(&spec), 3 * 3 * 4); // 36
     assert_multi_index_laws_from_spec::<Dynamic3DSpace, _>(&spec);
 
-    // Test in-place StrideView::set for 3-member dynamic struct
+    // Test in-place StrideCursor::set for 3-member dynamic struct
     let space = Dynamic3DSpace::from_index_with(0, &spec);
-    let mut view = space.to_view_with(&spec);
-    view.set(23);
-    assert_eq!(view.index(), 23);
-    assert_eq!(view.item().index_with(&spec), 23);
+    let mut cursor = space.to_cursor_with(&spec);
+    cursor.set(23);
+    assert_eq!(cursor.index(), 23);
+    assert_eq!(cursor.item().index_with(&spec), 23);
 }
 
 #[test]
@@ -319,12 +321,12 @@ fn test_dynamic_3d_tuple_laws() {
     assert_eq!(Dynamic3DTuple::cardinality(&spec), 2 * 3 * 2); // 12
     assert_multi_index_laws_from_spec::<Dynamic3DTuple, _>(&spec);
 
-    // Test in-place StrideView::set for 3-member dynamic tuple struct
+    // Test in-place StrideCursor::set for 3-member dynamic tuple struct
     let tuple_space = Dynamic3DTuple::from_index_with(0, &spec);
-    let mut view = tuple_space.to_view_with(&spec);
-    view.set(7);
-    assert_eq!(view.index(), 7);
-    assert_eq!(view.item().index_with(&spec), 7);
+    let mut cursor = tuple_space.to_cursor_with(&spec);
+    cursor.set(7);
+    assert_eq!(cursor.index(), 7);
+    assert_eq!(cursor.item().index_with(&spec), 7);
 }
 
 #[test]

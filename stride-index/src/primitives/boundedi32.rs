@@ -1,7 +1,7 @@
 // stride-index/src/primitives/boundedi32.rs
 
 use super::boundedusize::clamp_index;
-use crate::{DynStrideIndex, FlatView, StrideIndex};
+use crate::{DynStrideIndex, FlatCursor, StrideIndex};
 
 #[inline(always)]
 const fn clamp_i32(val: i32, min: i32, max: i32) -> i32 {
@@ -21,10 +21,10 @@ const fn clamp_i32(val: i32, min: i32, max: i32) -> i32 {
 /// Current versions of `rust-analyzer` have an upstream limitation where negative const-generic
 /// arguments re-emitted by proc-macros (such as `#[derive(StrideIndex)]` or
 /// `#[derive(DynStrideIndex)]`) are lowered to `0` (e.g., `BoundedI32<-1, 1>` appears as
-/// `BoundedI32<0, 1>` inside generated view types). `rustc` and `cargo check` are unaffected.
+/// `BoundedI32<0, 1>` inside generated cursor types). `rustc` and `cargo check` are unaffected.
 ///
 /// `#[derive(StrideIndex)]` avoids triggering false-positive `E0308` diagnostics on the derive
-/// itself, but calling typed view methods like `view.dx.set_item(...)` or embedding a negative
+/// itself, but calling typed cursor methods like `cursor.dx.set_item(...)` or embedding a negative
 /// `BoundedI32` inside `#[derive(DynStrideIndex)]` can still surface false positives in
 /// `rust-analyzer`. If you hit this, place the negative-bound type behind a type alias:
 ///
@@ -108,7 +108,7 @@ impl<const MIN: i32, const MAX: i32> From<i32> for BoundedI32<MIN, MAX> {
 }
 
 impl<const MIN: i32, const MAX: i32> StrideIndex for BoundedI32<MIN, MAX> {
-    type View = FlatView<Self>;
+    type Cursor = FlatCursor<Self>;
     const CARDINALITY: usize = Self::CARDINALITY;
 
     #[inline(always)]
@@ -217,7 +217,7 @@ impl From<i32> for DynBoundedI32 {
 
 impl DynStrideIndex for DynBoundedI32 {
     type Spec = DynBoundedI32Spec;
-    type View = FlatView<Self>;
+    type Cursor = FlatCursor<Self>;
 
     #[inline(always)]
     fn cardinality(spec: &Self::Spec) -> usize {
