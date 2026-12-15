@@ -8,7 +8,7 @@ Use [`StrideIndex`] when every dimension's cardinality is known at compile time.
 - [`StrideView`]: a self-contained, `Copy` cursor mirroring your struct or enum shape, providing `head()`, `from_item()`, `index()`, `range()`, `size()`, `set()` / `try_set()` / `set_clamped()`, `item()`, `set_item()` / `try_set_item()` / `set_item_clamped()`, `sweep()`, `sweep_range()`, and `sweep_items()`.
 - [`TrailingView`](crate::TrailingView): implemented for derived non-empty struct views, exposing `trailing()` and zero-arg `trailing_range()` for slicing the contiguous (stride-1) last field.
 - [`StaticView`](crate::StaticView): convenience constructors (`static_head()`, `from_static()`, `from_static_index()`) for static views (`Spec = ()`).
-- [`SweepExt`](crate::SweepExt): iterator extension trait allowing `.sweep()`, `.sweep_range()`, and `.sweep_items()` to chain directly across axes.
+- [`SweepExt`](crate::SweepExt): iterator extension trait allowing `.sweep()`, `.sweep_range()`, `.sweep_items()`, `.trailing_ranges()`, and `.trailing_slices()` to chain directly across axes.
 
 ## Generated Identifiers
 
@@ -47,10 +47,10 @@ When sweeping the whole space, [`StrideIndex::iter`] yields every value in cache
 
 ## Subviews, Axis Sweeps & `trailing_range` Slicing
 
-To walk interior slices without manual `mut view` or `set` loops, chain [`StrideView::sweep`] / [`StrideView::sweep_range`] (via [`SweepExt`](crate::SweepExt)) over outer axes and slice the contiguous trailing dimension directly with [`TrailingView::trailing_range`](crate::TrailingView::trailing_range):
+To walk interior slices without manual `mut view` or `set` loops, chain [`StrideView::sweep`] / [`StrideView::sweep_range`] (via [`SweepExt`](crate::SweepExt)) over outer axes and slice the contiguous trailing dimension directly with [`SweepExt::trailing_slices`](crate::SweepExt::trailing_slices):
 
 ```rust
-use stride_index::{StaticView, StrideIndex, StrideView, SweepExt, TrailingView, ViewOf, primitives::BoundedI32};
+use stride_index::{StaticView, StrideIndex, StrideView, SweepExt, ViewOf, primitives::BoundedI32};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 struct VoxelCoord {
@@ -65,7 +65,8 @@ let view = ViewOf::<VoxelCoord>::static_head().unwrap();
 let sum: u64 = view
     .sweep_range(|v| &mut v.x, 1..3)
     .sweep(|v| &mut v.y)
-    .flat_map(|v| &chunk[v.trailing_range()])
+    .trailing_slices(&chunk)
+    .flatten()
     .map(|&voxel| voxel as u64)
     .sum();
 

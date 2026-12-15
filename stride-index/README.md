@@ -120,9 +120,9 @@ assert_eq!(State::CARDINALITY, 10 * 10 * 4 * 5); // 2,000
 assert_eq!(Action::CARDINALITY, 1 + 9 + 4);      // 14
 ```
 
-### 4. Wrap in generic containers
+### 4. Wrap in generic containers & allocate a flat table
 
-`#[derive(StrideIndex)]` also works on generic structs and enums, so you can build reusable wrappers like a `(State, Action)` pair:
+`#[derive(StrideIndex)]` also works on generic structs and enums, so you can build reusable wrappers like a `(State, Action)` Q-table key:
 
 ```rust
 use stride_index::StrideIndex;
@@ -132,32 +132,7 @@ pub struct StateAction<S: StrideIndex, A: StrideIndex> {
     pub state: S,
     pub action: A,
 }
-```
 
-### 5. Inspect and mutate fields with generated `*View` cursors
-
-Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as `ViewOf<T>`) in the same module, implementing `StrideView`. Each view is a self-contained cursor supporting both index-space (`set`, `index`, `range`) and domain-space (`set_item`, `item`) operations on individual fields or the whole container:
-
-```rust
-let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
-
-// `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
-let mut view: StateView = ViewOf::<State>::from_static(&state);
-assert_eq!(view.x.range(), 0..10);
-
-// Mutate a field by flat index (`set`) or directly by domain value (`set_item`):
-view.x.set(5);
-view.facing.set_item(&Facing::East);
-assert_eq!(view.x.item(), BoundedI32::from(5));
-assert_eq!(view.facing.item(), Facing::East);
-assert_eq!(view.index(), view.item().index());
-```
-
-### 6. Put it all together
-
-Now allocate a single flat table for the entire `State × Action` space, position a cursor at `state`, and slice all 14 contiguous action Q-values directly via `trailing_range()`:
-
-```rust
 type QKey = StateAction<State, Action>;
 assert_eq!(QKey::CARDINALITY, 28_000);
 
@@ -166,8 +141,82 @@ let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
 let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
 let target = Action::Cast(BoundedUsize::new(2));
 q_table[QKey { state, action: target }.index()] = 1.0;
+```
 
-// Position a cursor at `state` and slice all 14 contiguous actions directly:
+---
+
+## Views, Sweeps & Trailing Slices
+
+Once you have a flat buffer, you rarely want to only index single points — you want to fix some axes, iterate over others, or slice a contiguous row for reductions like `argmax`. `stride-index` models this with three composable primitives: **Views**, **Sweeps**, and **Trailing Slices**.
+
+### 1. Views (`StrideView`, `ViewOf<T>`, `StaticView`)
+
+Every `StrideIndex` / `DynStrideIndex` type has an associated `View` implementing `StrideView`, accessible uniformly as `ViewOf<T>` (for derived types, this is the generated `<Name>View` struct or enum; for leaf primitives, `FlatView<T>`).
+
+A view is a **`Copy`, self-contained cursor**: it owns both the current position and its `Spec`, so you can read and mutate in either **index-space** (`index`, `set`, `range`) or **domain-space** (`item`, `set_item`) without re-threading `&spec`:
+
+```rust
+use stride_index::{StaticView, StrideView, ViewOf};
+
+// Construct from a value, or start at index 0 with `static_head()` (or `head(spec)` for dynamic types):
+let mut view: StateView = ViewOf::<State>::from_static(&state);
+assert_eq!(view.x.range(), 0..10);
+
+// Mutate individual fields by flat index (`set`) or directly by domain value (`set_item`):
+view.x.set(5);
+view.facing.set_item(&Facing::East);
+
+assert_eq!(view.x.item(), BoundedI32::from(5));
+assert_eq!(view.facing.item(), Facing::East);
+assert_eq!(view.index(), view.item().index());
+```
+
+For runtime-bounded (`DynStrideIndex`) types, views carry the `Spec` inside each field so `view.item()` and `view.set_item(&val)` work identically without passing `&spec` again.
+
+### 2. Chained Axis Sweeps (`sweep`, `sweep_range`, `sweep_items`, `SweepExt`)
+
+Instead of writing nested `for` loops and manually mutating a cursor, call `sweep`, `sweep_range`, or `sweep_items` on a view — and chain them across multiple axes via `SweepExt`. Every unswept field stays fixed at its current value:
+
+- **`.sweep(|v| &mut v.axis)`** — visits every valid index `0..axis.size()` along that axis.
+- **`.sweep_range(|v| &mut v.axis, 2..6)`** — visits a subrange of flat indices along that axis.
+- **`.sweep_items(|v| &mut v.axis, lo..=hi)`** — visits an inclusive range of domain values along that axis (converted via `axis`'s own spec).
+
+```rust
+use stride_index::{StaticView, StrideIndex, StrideView, SweepExt, ViewOf, primitives::BoundedI32};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+struct VoxelCoord {
+    x: BoundedI32<0, 7>,
+    y: BoundedI32<0, 7>,
+    z: BoundedI32<0, 7>,
+}
+
+let chunk = [1u32; VoxelCoord::CARDINALITY];
+let mut cursor = ViewOf::<VoxelCoord>::static_head().unwrap();
+cursor.z.set(3); // fix z = 3
+
+// Sweep x in [1..=4] (domain values) and y across 2..6 (indices) at z = 3:
+let slice_sum: u32 = cursor
+    .sweep_items(|v| &mut v.x, BoundedI32::new(1)..=BoundedI32::new(4))
+    .sweep_range(|v| &mut v.y, 2..6)
+    .map(|v| chunk[v.index()])
+    .sum();
+
+assert_eq!(slice_sum, 4 * 4);
+```
+
+Sweeps nest in the order you chain them: the first call is the outermost loop and the last call is the innermost loop. For sequential memory access, sweep outer struct fields first and inner fields last.
+
+### 3. Contiguous Trailing Slices (`TrailingView::trailing_range`)
+
+`stride-index` lays out struct fields in **row-major order**: the **last field** in declaration order has stride `1`, meaning all of its values occupy a single contiguous slice of the flat buffer.
+
+Every non-empty derived struct view implements `TrailingView`, whose **`trailing_range()`** method returns that contiguous `Range<usize>` in O(1) — regardless of what the trailing field is currently set to:
+
+```rust
+use stride_index::{StaticView, StrideIndex, StrideView, TrailingView, ViewOf};
+
+// Position a QKey cursor at `state` and slice all 14 contiguous action Q-values directly:
 let mut view = ViewOf::<QKey>::static_head().unwrap();
 view.state.set_item(&state);
 
@@ -181,6 +230,26 @@ let best_action = q_table[view.trailing_range()]
 assert_eq!(best_action, target);
 ```
 
+### 4. Putting Sweeps + Trailing Together
+
+The idiomatic hot-loop pattern is to **sweep outer axes** with `SweepExt` and **slice the innermost axis** directly with `trailing_slices(&data)` (or `trailing_ranges()` for mutable loops):
+
+```rust
+let view = ViewOf::<VoxelCoord>::static_head().unwrap();
+
+// Sum the interior 4×4×8 sub-volume without per-z index arithmetic:
+let interior_sum: u32 = view
+    .sweep_range(|v| &mut v.x, 2..6)
+    .sweep_range(|v| &mut v.y, 2..6)
+    .trailing_slices(&chunk)
+    .flatten()
+    .sum();
+
+assert_eq!(interior_sum, 4 * 4 * 8);
+```
+
+See [`examples/racetrack_argmax.rs`](https://github.com/DmitriyBalmashnov/stride-index/blob/main/stride-index/examples/racetrack_argmax.rs) for a full tabular-RL example combining multi-axis sweeps over `(x, y, vx, vy)` with `trailing_range()` argmax over actions.
+
 ---
 
 ## API Conventions
@@ -191,7 +260,7 @@ assert_eq!(best_action, target);
   - Direct constructors and setters (`new`, `set`, `set_item`, `from_index`, `from_index_with`) are **infallible** and validate bounds via `debug_assert!` (catching mistakes in debug/test builds with zero branch overhead in release hot loops).
   - **`try_*`** variants (`try_new`, `try_set`, `try_from_index`, `try_from_index_with`) return `Result<_, IndexOutOfBoundsError>` for untrusted or external input.
   - **`*_clamped`** variants (`new_clamped`, `set_clamped`, `from_index_clamped`, `from_index_with_clamped`) saturate into the valid range.
-- **Views as canonical self-contained cursors**: Every `StrideView` (generated `*View` or `FlatView<T>`, accessed uniformly via `ViewOf<T>`) owns its `Spec` and supports both index-space (`index`, `set`, `range`, `sweep_range`, `trailing_range`) and domain-space (`item`, `set_item`, `sweep`) operations without re-threading `&spec`.
+- **Views as canonical self-contained cursors**: Every `StrideView` (generated `*View` or `FlatView<T>`, accessed uniformly via `ViewOf<T>`) owns its `Spec` and supports both index-space (`index`, `set`, `range`, `sweep_range`, `trailing_range`) and domain-space (`item`, `set_item`, `sweep`, `sweep_items`) operations without re-threading `&spec`.
 - **Explicit `.get()` (no `Deref`)**: Bounded primitives (`BoundedI32`, `BoundedUsize`, `DynBoundedI32`, `DynBoundedUsize`, `BinnedF32`/`BinnedF64`) and `FlatView` expose their underlying value via `.get()` rather than `Deref`, keeping domain values distinct from flat `0..CARDINALITY` indices.
 
 ---
