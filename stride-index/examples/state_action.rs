@@ -1,7 +1,10 @@
 //! Generic `StateAction<S, A>` composition with nested structs, binned floats,
-//! payload-carrying enums, and subview argmax over a flat Q-table.
+//! payload-carrying enums, and contiguous trailing-range argmax over a flat Q-table.
 
-use stride_index::{StrideIndex, StrideView, binned_f32, primitives::BoundedI32};
+use stride_index::{
+    CursorOf, StaticCursor, StrideCursor, StrideIndex, TrailingCursor, binned_f32,
+    primitives::BoundedI32,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 pub struct StateAction<S: StrideIndex, A: StrideIndex> {
@@ -52,22 +55,15 @@ fn main() {
     let target = Action::Cast(2.into());
     q_table[QKey { state, action: target }.index()] = 1.0;
 
-    // Fix `state` and sweep all 14 actions in-place via the subview:
-    let mut view = QKey {
-        state,
-        action: Action::Wait,
-    }
-    .to_view();
+    // Position a cursor at `state` and slice all 14 contiguous action Q-values directly:
+    let mut cursor = CursorOf::<QKey>::static_head().unwrap();
+    cursor.state.set_item(&state);
 
-    let best_action = view
-        .action
-        .range()
-        .map(|a| {
-            view.action.set_unchecked(a);
-            (a, q_table[view.index()])
-        })
+    let best_action = q_table[cursor.trailing_range()]
+        .iter()
+        .enumerate()
         .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
-        .map(|(a, _)| Action::from_index_unchecked(a))
+        .map(|(a, _)| Action::from_index(a))
         .unwrap();
 
     assert_eq!(best_action, target);

@@ -29,43 +29,53 @@ enum StaticEnum {
 #[test]
 fn test_static_struct_invariants() {
     for i in 0..StaticStruct::CARDINALITY {
-        let state = StaticStruct::from_index(i).unwrap();
-        let view = state.to_view();
+        let state = StaticStruct::from_index(i);
+        let cursor = state.to_cursor();
 
         // 1. Invariant: Index parity
         assert_eq!(state.index(), i, "Static struct index failed at {}", i);
-        assert_eq!(view.index(), i, "Static struct view index failed at {}", i);
-
-        // 2. Invariant: Round-trip view reconstruction
         assert_eq!(
-            StaticStruct::from_view(view),
+            cursor.index(),
+            i,
+            "Static struct cursor index failed at {}",
+            i
+        );
+
+        // 2. Invariant: Round-trip cursor reconstruction
+        assert_eq!(
+            cursor.item(),
             state,
-            "Static struct from_view failed at {}",
+            "Static struct cursor.item() failed at {}",
             i
         );
     }
-    assert!(StaticStruct::from_index(StaticStruct::CARDINALITY).is_err());
+    assert!(StaticStruct::try_from_index(StaticStruct::CARDINALITY).is_err());
 }
 
 #[test]
 fn test_static_enum_invariants() {
     for i in 0..StaticEnum::CARDINALITY {
-        let action = StaticEnum::from_index(i).unwrap();
-        let view = action.to_view();
+        let action = StaticEnum::from_index(i);
+        let cursor = action.to_cursor();
 
         // 1. Invariant: Index parity across all variant offsets
         assert_eq!(action.index(), i, "Static enum index failed at {}", i);
-        assert_eq!(view.index(), i, "Static enum view index failed at {}", i);
-
-        // 2. Invariant: Round-trip view reconstruction
         assert_eq!(
-            StaticEnum::from_view(view),
+            cursor.index(),
+            i,
+            "Static enum cursor index failed at {}",
+            i
+        );
+
+        // 2. Invariant: Round-trip cursor reconstruction
+        assert_eq!(
+            cursor.item(),
             action,
-            "Static enum from_view failed at {}",
+            "Static enum cursor.item() failed at {}",
             i
         );
     }
-    assert!(StaticEnum::from_index(StaticEnum::CARDINALITY).is_err());
+    assert!(StaticEnum::try_from_index(StaticEnum::CARDINALITY).is_err());
 }
 
 // =========================================================================
@@ -88,8 +98,8 @@ fn test_dynamic_struct_invariants() {
     assert_eq!(card, 20);
 
     for i in 0..card {
-        let state = DynamicStruct::from_index_with(i, &spec).unwrap();
-        let view = state.to_view_with(&spec);
+        let state = DynamicStruct::from_index_with(i, &spec);
+        let cursor = state.to_cursor_with(&spec);
 
         // 1. Invariant: Dynamic index parity
         assert_eq!(
@@ -98,17 +108,22 @@ fn test_dynamic_struct_invariants() {
             "Dynamic struct index failed at {}",
             i
         );
-        assert_eq!(view.index(), i, "Dynamic struct view index failed at {}", i);
-
-        // 2. Invariant: Round-trip view reconstruction with spec
         assert_eq!(
-            DynamicStruct::from_view_with(view, &spec),
+            cursor.index(),
+            i,
+            "Dynamic struct cursor index failed at {}",
+            i
+        );
+
+        // 2. Invariant: Round-trip cursor reconstruction
+        assert_eq!(
+            cursor.item(),
             state,
-            "Dynamic struct from_view failed at {}",
+            "Dynamic struct cursor.item() failed at {}",
             i
         );
     }
-    assert!(DynamicStruct::from_index_with(card, &spec).is_err());
+    assert!(DynamicStruct::try_from_index_with(card, &spec).is_err());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, DynStrideIndex)]
@@ -135,33 +150,38 @@ fn test_dynamic_enum_full_space_invariant_sweep() {
 
     // 3. Sweep every single integer index in the entire space
     for i in 0..card {
-        let action = DynamicEnum::from_index_with(i, &spec).unwrap();
-        let view = action.to_view_with(&spec);
+        let action = DynamicEnum::from_index_with(i, &spec);
+        let cursor = action.to_cursor_with(&spec);
 
-        // Invariant 1: Index parity between the enum and the clean view
+        // Invariant 1: Index parity between the enum and the cursor
         assert_eq!(
             action.index_with(&spec),
             i,
             "Dynamic enum index mismatch at {}",
             i
         );
-        assert_eq!(view.index(), i, "Dynamic enum view index mismatch at {}", i);
-
-        // Invariant 2: Round-trip view reconstruction
         assert_eq!(
-            DynamicEnum::from_view_with(view, &spec),
+            cursor.index(),
+            i,
+            "Dynamic enum cursor index mismatch at {}",
+            i
+        );
+
+        // Invariant 2: Round-trip cursor reconstruction
+        assert_eq!(
+            cursor.item(),
             action,
-            "Dynamic enum from_view mismatch at {}",
+            "Dynamic enum cursor.item() mismatch at {}",
             i
         );
 
         // Invariant 3: Bijective round-trip index decoding
         assert_eq!(
-            DynamicEnum::from_index_with(action.index_with(&spec), &spec).unwrap(),
+            DynamicEnum::from_index_with(action.index_with(&spec), &spec),
             action,
             "Dynamic enum from_index round-trip failed at {}",
             i
         );
     }
-    assert!(DynamicEnum::from_index_with(card, &spec).is_err());
+    assert!(DynamicEnum::try_from_index_with(card, &spec).is_err());
 }

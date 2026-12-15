@@ -2,6 +2,17 @@
 //!
 //! Prefer depending on `stride-index` directly (which re-exports `#[derive(StrideIndex)]`
 //! and `#[derive(DynStrideIndex)]` behind its default `derive` feature).
+//!
+//! ---
+#![doc = include_str!("../docs/README.md")]
+#![doc = "\n---\n"]
+#![doc = include_str!("../docs/01-modeling-and-generics.md")]
+#![doc = "\n---\n"]
+#![doc = include_str!("../docs/02-struct-codegen.md")]
+#![doc = "\n---\n"]
+#![doc = include_str!("../docs/03-enum-codegen.md")]
+#![doc = "\n---\n"]
+#![doc = include_str!("../docs/04-limitations-and-future-work.md")]
 
 use proc_macro::TokenStream;
 use syn::{Data, DeriveInput, parse_macro_input};
@@ -14,7 +25,7 @@ mod struct_gen;
 
 use strategy::{DynamicStrategy, StaticStrategy};
 
-/// Derives `StrideIndex` and generates a companion `<Type>View` implementing `StrideView`
+/// Derives `StrideIndex` and generates a companion `<Type>Cursor` implementing `StrideCursor`
 /// in the same module with the same visibility.
 ///
 /// Supports named structs, tuple structs, unit structs, and enums (unit, tuple, and struct variants).
@@ -42,7 +53,7 @@ pub fn derive_static_stride_index(input: TokenStream) -> TokenStream {
 }
 
 /// Derives `DynStrideIndex` and generates companion types in the same module with the same visibility:
-/// `<Type>View` (implementing `StrideView`), `<Type>Spec`, and — for enums — `<Type><Variant>Spec`
+/// `<Type>Cursor` (implementing `StrideCursor`), `<Type>Spec`, and — for enums — `<Type><Variant>Spec`
 /// for each non-unit variant.
 ///
 /// Supports named structs, tuple structs, unit structs, and enums whose fields implement

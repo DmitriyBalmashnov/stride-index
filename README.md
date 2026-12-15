@@ -7,7 +7,7 @@
 ## Quick Example
 
 ```rust
-use stride_index::{StrideIndex, StrideView, primitives::BoundedI32};
+use stride_index::{StrideIndex, primitives::BoundedI32};
 
 #[derive(StrideIndex, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -19,25 +19,17 @@ pub enum Action {
 /// Pick the highest-scoring legal action from a flat `&[f32]` score table.
 fn best_action(scores: &[f32], can_cast: bool) -> Action {
     assert_eq!(scores.len(), Action::CARDINALITY);
-    let mut view = Action::Wait.to_view();
 
-    let best = view
-        .iter()
-        .map(|i| {
-            view.set_unchecked(i);
-            view
-        })
-        .filter(|v| can_cast || !matches!(v, ActionView::Cast(..)))
+    Action::iter()
+        .filter(|a| can_cast || !matches!(a, Action::Cast(..)))
         .max_by(|a, b| scores[a.index()].total_cmp(&scores[b.index()]))
-        .expect("Action::CARDINALITY > 0");
-
-    Action::from_view(best)
+        .expect("Action::CARDINALITY > 0")
 }
 ```
 
 ## Learn More
 
-- [`stride-index`](stride-index/README.md) — core traits (`StrideIndex`, `DynStrideIndex`, `StrideView`), built-in primitives, examples, and memory layout.
+- [`stride-index`](stride-index/README.md) — core traits (`StrideIndex`, `DynStrideIndex`, `StrideCursor`), built-in primitives, examples, and memory layout.
 - [`stride-index-derive`](stride-index-derive/docs/README.md) — derive macro architecture and code-generation stages.
 
 ## License

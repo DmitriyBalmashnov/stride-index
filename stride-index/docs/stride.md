@@ -1,15 +1,18 @@
-# Static Indexing & Views (`StrideIndex`, `StrideView`)
+# Static Indexing & Cursors (`StrideIndex`, `StrideCursor`)
 
 Use [`StrideIndex`] when every dimension's cardinality is known at compile time.
 
 ## Traits
 
-- [`StrideIndex`]: maps a structured type to and from a contiguous `0..CARDINALITY` index range (`index`, `from_index`, `from_index_unchecked`, `from_index_clamped`, `to_view`, `from_view`).
-- [`StrideView`]: a lightweight, `Copy` view mirroring your struct or enum shape, providing `index()`, `range()`, `size()`, `iter()`, `set()`, `set_unchecked()`, and `set_clamped()`.
+- [`StrideIndex`]: maps a structured type to and from a contiguous `0..CARDINALITY` index range (`index`, `from_index`, `try_from_index`, `from_index_clamped`, `to_cursor`, `head_cursor`, `iter`).
+- [`StrideCursor`]: a self-contained, `Copy` position handle mirroring your struct or enum shape, providing `head()`, `from_item()`, `index()`, `range()`, `size()`, `set()` / `try_set()` / `set_clamped()`, `item()`, `set_item()` / `try_set_item()` / `set_item_clamped()`, `sweep()`, `sweep_range()`, and `sweep_items()`.
+- [`TrailingCursor`](crate::TrailingCursor): implemented for derived non-empty struct cursors, exposing `trailing()` and zero-arg `trailing_range()` for slicing the contiguous (stride-1) last field.
+- [`StaticCursor`](crate::StaticCursor): convenience constructors (`static_head()`, `from_static()`, `from_static_index()`) for static cursors (`Spec = ()`).
+- [`SweepExt`](crate::SweepExt): iterator extension trait allowing `.sweep()`, `.sweep_range()`, `.sweep_items()`, `.trailing_ranges()`, and `.trailing_slices()` to chain directly across axes.
 
 ## Generated Identifiers
 
-`#[derive(StrideIndex)]` emits a companion `<Type>View` into the **same module** with the **same visibility** as the annotated type. Make sure `<Type>View` does not collide with an existing item in that scope.
+`#[derive(StrideIndex)]` emits a companion `<Type>Cursor` into the **same module** with the **same visibility** as the annotated type. Make sure `<Type>Cursor` does not collide with an existing item in that scope.
 
 ## Memory Layout & Cache Locality
 
@@ -40,14 +43,14 @@ for x in 0..4 {
 assert_eq!(sum, 64);
 ```
 
-When sweeping the whole space, [`StrideView::iter`] yields indices sequentially (`0..N`) — walking in cache order by default without manual nested loops.
+When sweeping the whole space, [`StrideIndex::iter`] yields every value in cache order (`0..N`) without manual nested loops.
 
-## Subviews & `Range` Slicing
+## Axis Sweeps & `trailing_range` Slicing
 
-To walk individual dimensions (or narrow a dimension with `Range` ops) without hardcoding bounds or reconstructing the coordinate struct, mutate field subviews in-place using [`StrideView::range`] and [`StrideView::set_unchecked`]:
+To walk interior slices without manual `mut cursor` or `set` loops, chain [`StrideCursor::sweep`] / [`StrideCursor::sweep_range`] (via [`SweepExt`](crate::SweepExt)) over outer axes and slice the contiguous trailing dimension directly with [`SweepExt::trailing_slices`](crate::SweepExt::trailing_slices):
 
 ```rust
-use stride_index::{StrideIndex, StrideView, primitives::BoundedI32};
+use stride_index::{CursorOf, StaticCursor, StrideCursor, StrideIndex, SweepExt, primitives::BoundedI32};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 struct VoxelCoord {
@@ -57,23 +60,15 @@ struct VoxelCoord {
 }
 
 let chunk = [1u8; VoxelCoord::CARDINALITY];
-let mut view = VoxelCoord::from_index(0).unwrap().to_view();
-let mut sum = 0u64;
+let cursor = CursorOf::<VoxelCoord>::static_head().unwrap();
 
-// Narrow x to the interior sub-range (1..3) via DoubleEndedIterator (no underflow risk):
-let mut x_inner = view.x.range();
-x_inner.next();
-x_inner.next_back();
+let sum: u64 = cursor
+    .sweep_range(|c| &mut c.x, 1..3)
+    .sweep(|c| &mut c.y)
+    .trailing_slices(&chunk)
+    .flatten()
+    .map(|&voxel| voxel as u64)
+    .sum();
 
-for x in x_inner {
-    view.x.set_unchecked(x);
-    for y in view.y.range() {
-        view.y.set_unchecked(y);
-        for z in view.z.range() {
-            view.z.set_unchecked(z);
-            sum += chunk[view.index()] as u64; // sequential, cache-friendly
-        }
-    }
-}
 assert_eq!(sum, 32); // 2 * 4 * 4
 ```

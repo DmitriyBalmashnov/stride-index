@@ -11,7 +11,7 @@ Every static `T:` [`StrideIndex`] automatically implements `DynStrideIndex<Spec 
 ## Generated Identifiers
 
 For an annotated type `Foo`, `#[derive(DynStrideIndex)]` emits companion types into the **same module** with the **same visibility**:
-- **`FooView`**: implements [`StrideView`].
+- **`FooCursor`**: implements [`StrideCursor`].
 - **`FooSpec`**: holds the runtime bounds for each field.
 - **`Foo<Variant>Spec`** *(enums only)*: generated for each non-unit variant and referenced as `<variant>_spec` fields on `FooSpec`.
 
@@ -42,6 +42,6 @@ let coord = DynamicGrid {
 };
 
 let flat_idx = coord.index_with(&spec);
-let decoded = DynamicGrid::from_index_with(flat_idx, &spec).unwrap();
+let decoded = DynamicGrid::from_index_with(flat_idx, &spec);
 assert_eq!(coord, decoded);
 ```

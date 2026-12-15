@@ -24,7 +24,7 @@ fn main() {
     };
 
     let flat_idx = coord.index_with(&spec);
-    let decoded = DynamicGrid::from_index_with(flat_idx, &spec).unwrap();
+    let decoded = DynamicGrid::from_index_with(flat_idx, &spec);
     assert_eq!(coord, decoded);
 
     println!(

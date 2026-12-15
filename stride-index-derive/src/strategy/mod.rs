@@ -12,9 +12,11 @@ pub use static_impl::StaticStrategy;
 
 pub struct FieldMapping {
     pub spec_field_def: Option<TokenStream>,
-    pub view_field_def: TokenStream,
-    pub to_view_init: TokenStream,
-    pub from_view_init: TokenStream,
+    pub cursor_field_ty: TokenStream,
+    pub cursor_field_def: TokenStream,
+    pub from_item_init: TokenStream,
+    pub item_init: TokenStream,
+    pub spec_from_cursor_init: Option<TokenStream>,
     pub decode_step: TokenStream,
     pub read_accessor: TokenStream,
     pub mut_accessor: TokenStream,
@@ -22,12 +24,10 @@ pub struct FieldMapping {
 }
 
 pub struct StructEmissionData<'a> {
-    pub view_name: &'a Ident,
+    pub cursor_name: &'a Ident,
     pub spec_name: &'a Ident,
     pub index_expr: &'a TokenStream,
     pub cardinality_expr: &'a TokenStream,
-    pub to_view_inst: &'a TokenStream,
-    pub from_view_inst: &'a TokenStream,
     pub decodes: &'a [TokenStream],
     pub constructor: &'a TokenStream,
 }
@@ -44,11 +44,19 @@ pub trait StructStrategy {
         fields: &[FieldBinding],
         spec_fields: &[TokenStream],
     ) -> Option<TokenStream>;
-    fn view_generics(
+    fn cursor_generics(
         &self,
         field_count: usize,
         gen_ctx: &GenericsContext,
     ) -> (TokenStream, TokenStream, Option<TokenStream>);
+    fn cursor_spec_type(&self, spec_name: &Ident, gen_ctx: &GenericsContext) -> TokenStream;
+    fn cursor_spec_body(
+        &self,
+        spec_name: &Ident,
+        gen_ctx: &GenericsContext,
+        container: &ContainerFields,
+        spec_from_cursor_inits: &[TokenStream],
+    ) -> TokenStream;
     fn trait_impl(
         &self,
         name: &Ident,
@@ -69,13 +77,13 @@ pub trait StructStrategy {
         gen_ctx: &GenericsContext,
         is_named: bool,
     ) -> Option<TokenStream>;
-    fn phantom_view_field(
+    fn phantom_cursor_field(
         &self,
         vis: &Visibility,
         gen_ctx: &GenericsContext,
         is_named: bool,
     ) -> Option<TokenStream>;
-    fn phantom_to_view_init(
+    fn phantom_to_cursor_init(
         &self,
         gen_ctx: &GenericsContext,
         is_named: bool,
@@ -88,7 +96,7 @@ pub trait EnumStrategy {
         &self,
         col: &mut EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
@@ -98,7 +106,7 @@ pub trait EnumStrategy {
         col: &mut EnumDeriveCollector,
         vis: &Visibility,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
@@ -110,11 +118,11 @@ pub trait EnumStrategy {
         name: &Ident,
         gen_ctx: &GenericsContext,
     ) -> Option<TokenStream>;
-    fn view_stride_impl(
+    fn cursor_stride_impl(
         &self,
         col: &EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         gen_ctx: &GenericsContext,
         total_cardinality: &TokenStream,
     ) -> TokenStream;

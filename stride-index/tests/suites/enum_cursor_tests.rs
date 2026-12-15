@@ -1,6 +1,6 @@
-// stride-index/tests/enum_view_tests.rs
+// stride-index/tests/suites/enum_cursor_tests.rs
 
-use stride_index::StrideView;
+use stride_index::StrideCursor;
 use stride_index::{
     DynStrideIndex, StrideIndex,
     primitives::{BoundedI32, DynBoundedI32, DynBoundedI32Spec},
@@ -17,23 +17,23 @@ pub enum Action {
 }
 
 #[test]
-fn test_static_enum_views() {
+fn test_static_enum_cursors() {
     let action = Action::Teleport {
         x: 3.into(),
         y: 4.into(),
     };
 
-    // 1. Convert to view
-    let view = action.to_view();
+    // 1. Convert to cursor
+    let cursor = action.to_cursor();
 
     // Total offsets: Idle = 1, Walk = 4.
     // Teleport base offset = 5. Inner index = 3 * 10 + 4 = 34.
     // Total index = 39.
-    assert_eq!(view.index(), 39);
+    assert_eq!(cursor.index(), 39);
     assert_eq!(action.index(), 39);
 
-    // 2. Reconstruct from view
-    let reconstructed = Action::from_view(view);
+    // 2. Reconstruct from cursor
+    let reconstructed = cursor.item();
     assert_eq!(action, reconstructed);
 }
 
@@ -44,7 +44,7 @@ pub enum DynAction {
 }
 
 #[test]
-fn test_dynamic_enum_views() {
+fn test_dynamic_enum_cursors() {
     let spec = DynActionSpec {
         move_spec: DynBoundedI32Spec::new(0, 4),
     };
@@ -54,27 +54,24 @@ fn test_dynamic_enum_views() {
 
     let action = DynAction::Move(DynBoundedI32(2));
 
-    // 2. Convert to view
-    let view = action.to_view_with(&spec);
+    // 2. Convert to cursor
+    let cursor = action.to_cursor_with(&spec);
 
-    // 3. View indexing takes &spec cleanly
-    assert_eq!(view.index(), 3); // Idle (1) + Move index (2) = 3!
+    // 3. Cursor indexing takes &spec cleanly
+    assert_eq!(cursor.index(), 3); // Idle (1) + Move index (2) = 3!
     assert_eq!(action.index_with(&spec), 3);
 
-    // 4. Reconstruct from view
-    let reconstructed = DynAction::from_view_with(view, &spec);
+    // 4. Reconstruct from cursor
+    let reconstructed = cursor.item();
     assert_eq!(action, reconstructed);
 
     // 5. Full round-trip test from index 0 to 5
+    assert_eq!(DynAction::from_index_with(0, &spec), DynAction::Idle);
     assert_eq!(
-        DynAction::from_index_with(0, &spec).unwrap(),
-        DynAction::Idle
-    );
-    assert_eq!(
-        DynAction::from_index_with(3, &spec).unwrap(),
+        DynAction::from_index_with(3, &spec),
         DynAction::Move(DynBoundedI32(2))
     );
-    assert!(DynAction::from_index_with(6, &spec).is_err());
+    assert!(DynAction::try_from_index_with(6, &spec).is_err());
     assert_eq!(
         DynAction::from_index_clamped_with(100, &spec),
         DynAction::Move(DynBoundedI32(4))

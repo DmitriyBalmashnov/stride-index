@@ -25,8 +25,8 @@
 //! // With stride-index:
 //! let coord = some_coord();
 //! let value = data[coord.index()];
-//! let max_coords = Coord::from_index(max_idx)?;
-//! // (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)?` when bounds are only known at runtime)
+//! let max_coords = Coord::from_index(max_idx);
+//! // (or `coord.index_with(&spec)` / `Coord::from_index_with(max_idx, &spec)` when bounds are only known at runtime)
 //! ```
 //!
 //! ## Quick Start
@@ -51,7 +51,7 @@
 //! ```rust
 //! use stride_index::{StrideIndex, BoundedUsize};
 //!
-//! let slot = BoundedUsize::<4>::new(2).unwrap();
+//! let slot = BoundedUsize::<4>::new(2);
 //! assert_eq!(BoundedUsize::<4>::CARDINALITY, 4);
 //! assert_eq!(slot.index(), 2);
 //! ```
@@ -81,10 +81,10 @@
 //!
 //! binned_f32!(Health, 0.0, 100.0, 5); // Generates `Health` and `HealthBounds`
 //!
-//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `FacingView`
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `FacingCursor`
 //! pub enum Facing { North, East, South, West }
 //!
-//! #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)] // Generates `StateView`
+//! #[derive(Clone, Copy, Debug, PartialEq, StrideIndex)] // Generates `StateCursor`
 //! pub struct State {
 //!     pub x: BoundedI32<0, 9>,
 //!     pub y: BoundedI32<0, 9>,
@@ -92,7 +92,7 @@
 //!     pub hp: Health,
 //! }
 //!
-//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `ActionView`
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `ActionCursor`
 //! pub enum Action {
 //!     Wait,
 //!     Move { dx: BoundedI32<-1, 1>, dy: BoundedI32<-1, 1> },
@@ -103,30 +103,39 @@
 //! assert_eq!(Action::CARDINALITY, 1 + 9 + 4);      // 14
 //! ```
 //!
-//! ### 3. Wrap in generic containers
+//! ### 3. Wrap in generic containers & allocate a flat table
 //!
 //! `#[derive(StrideIndex)]` also works on generic structs and enums, so you can build reusable wrappers
-//! like a `(State, Action)` pair:
+//! like a `(State, Action)` Q-table key:
 //!
 //! ```rust
 //! use stride_index::StrideIndex;
 //!
-//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `StateActionView<S, A>`
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)] // Generates `StateActionCursor<S, A>`
 //! pub struct StateAction<S: StrideIndex, A: StrideIndex> {
 //!     pub state: S,
 //!     pub action: A,
 //! }
 //! ```
 //!
-//! ### 4. Inspect and mutate fields with generated `*View` types
+//! ## Cursors, Sweeps & Trailing Slices
 //!
-//! Every `#[derive(StrideIndex)]` generates a companion `<Name>View` type (also accessible as
-//! [`ViewOf<T>`]) in the same module, implementing [`StrideView`]. For structs, it mirrors every
-//! field with that field's own view, letting you inspect or sweep individual dimensions in-place
-//! without reconstructing the whole value:
+//! Once you have a flat buffer, you rarely want to only index single points — you want to fix some
+//! axes, iterate over others, or slice a contiguous row for reductions like `argmax`. `stride-index`
+//! models this with three composable primitives: **Cursors**, **Sweeps**, and **Trailing Slices**.
+//!
+//! ### 1. Cursors ([`StrideCursor`], [`CursorOf<T>`], [`StaticCursor`])
+//!
+//! Every [`StrideIndex`] / [`DynStrideIndex`] type has an associated `Cursor` implementing [`StrideCursor`],
+//! accessible uniformly as [`CursorOf<T>`] (for derived types, this is the generated `<Name>Cursor` struct
+//! or enum; for leaf primitives, [`FlatCursor<T>`]).
+//!
+//! A cursor is a **`Copy`, self-contained position handle**: it owns both the current position and its `Spec`,
+//! so you can read and mutate in either **index-space** (`index`, `set`, `range`) or **domain-space**
+//! (`item`, `set_item`) without re-threading `&spec`:
 //!
 //! ```rust
-//! # use stride_index::{StrideIndex, StrideView, binned_f32, primitives::BoundedI32};
+//! # use stride_index::{StaticCursor, StrideIndex, StrideCursor, CursorOf, binned_f32, primitives::BoundedI32};
 //! # binned_f32!(Health, 0.0, 100.0, 5);
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 //! # pub enum Facing { North, East, South, West }
@@ -134,27 +143,57 @@
 //! # pub struct State { pub x: BoundedI32<0, 9>, pub y: BoundedI32<0, 9>, pub facing: Facing, pub hp: Health }
 //! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
 //!
-//! // `StateView` was generated alongside `State` by `#[derive(StrideIndex)]`:
-//! let mut view: StateView = state.to_view();
-//! assert_eq!(view.x.range(), 0..10);
+//! // Construct from a value, or start at index 0 with `static_head()` (or `head(spec)` for dynamic types):
+//! let mut cursor: StateCursor = CursorOf::<State>::from_static(&state);
+//! assert_eq!(cursor.x.range(), 0..10);
 //!
-//! // Mutate a field by its `0..CARDINALITY` index (not its domain value),
-//! // or from a typed domain value via `.index()`:
-//! view.x.set(5).unwrap();
-//! view.facing.set_unchecked(Facing::East.index());
-//! assert_eq!(State::from_view(view).x, BoundedI32::from(5));
-//! assert_eq!(State::from_view(view).facing, Facing::East);
-//! assert_eq!(view.index(), State::from_view(view).index());
+//! // Mutate individual fields by flat index (`set`) or directly by domain value (`set_item`):
+//! cursor.x.set(5);
+//! cursor.facing.set_item(&Facing::East);
+//! assert_eq!(cursor.x.item(), BoundedI32::from(5));
+//! assert_eq!(cursor.facing.item(), Facing::East);
+//! assert_eq!(cursor.index(), cursor.item().index());
 //! ```
 //!
-//! ### 5. Put it all together
+//! ### 2. Chained Axis Sweeps ([`StrideCursor::sweep`], [`StrideCursor::sweep_range`], [`StrideCursor::sweep_items`], [`SweepExt`])
 //!
-//! Allocate a single flat table for the entire `State × Action` space, index directly with
-//! [`StrideIndex::index`], and sweep all actions for a fixed state in-place through the generated
-//! [`StrideView`]'s [`StrideView::range`] and [`StrideView::set_unchecked`]:
+//! Instead of writing nested `for` loops and manually mutating a cursor, call `sweep`, `sweep_range`,
+//! or `sweep_items` on a cursor — and chain them across multiple axes via [`SweepExt`]. Every unswept
+//! field stays fixed at its current value:
 //!
 //! ```rust
-//! # use stride_index::{StrideIndex, StrideView, BoundedUsize, binned_f32, primitives::BoundedI32};
+//! use stride_index::{StaticCursor, StrideIndex, StrideCursor, SweepExt, CursorOf, primitives::BoundedI32};
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! struct VoxelCoord {
+//!     x: BoundedI32<0, 7>,
+//!     y: BoundedI32<0, 7>,
+//!     z: BoundedI32<0, 7>,
+//! }
+//!
+//! let chunk = [1u32; VoxelCoord::CARDINALITY];
+//! let mut cursor = CursorOf::<VoxelCoord>::static_head().unwrap();
+//! cursor.z.set(3); // fix z = 3
+//!
+//! // Sweep x in [1..=4] (domain values) and y across 2..6 (indices) at z = 3:
+//! let slice_sum: u32 = cursor
+//!     .sweep_items(|c| &mut c.x, BoundedI32::new(1)..=BoundedI32::new(4))
+//!     .sweep_range(|c| &mut c.y, 2..6)
+//!     .map(|c| chunk[c.index()])
+//!     .sum();
+//!
+//! assert_eq!(slice_sum, 4 * 4);
+//! ```
+//!
+//! ### 3. Contiguous Trailing Slices ([`TrailingCursor::trailing_range`])
+//!
+//! Struct fields are laid out in **row-major order**: the **last field** has stride `1`, so all of its
+//! values occupy a single contiguous slice of the flat buffer. Every non-empty derived struct cursor
+//! implements [`TrailingCursor`], whose [`trailing_range()`](TrailingCursor::trailing_range) returns that
+//! contiguous `Range<usize>` in O(1):
+//!
+//! ```rust
+//! # use stride_index::{StaticCursor, StrideIndex, StrideCursor, TrailingCursor, CursorOf, BoundedUsize, binned_f32, primitives::BoundedI32};
 //! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
 //! # pub struct StateAction<S: StrideIndex, A: StrideIndex> { pub state: S, pub action: A }
 //! # binned_f32!(Health, 0.0, 100.0, 5);
@@ -170,35 +209,69 @@
 //! let mut q_table = vec![0.0_f32; QKey::CARDINALITY];
 //!
 //! let state = State { x: 3.into(), y: 7.into(), facing: Facing::North, hp: 85.0.into() };
-//! let target = Action::Cast(BoundedUsize::new(2).unwrap());
+//! let target = Action::Cast(BoundedUsize::new(2));
 //! q_table[QKey { state, action: target }.index()] = 1.0;
 //!
-//! // Fix `state` and sweep all 14 actions in-place via the generated `StateActionView`:
-//! let mut view: StateActionView<State, Action> = QKey { state, action: Action::Wait }.to_view();
-//! let best_action = view.action.range()
-//!     .map(|a| {
-//!         view.action.set_unchecked(a);
-//!         (a, q_table[view.index()])
-//!     })
+//! // Position a cursor at `state` and slice all 14 contiguous actions directly:
+//! let mut cursor = CursorOf::<QKey>::static_head().unwrap();
+//! cursor.state.set_item(&state);
+//!
+//! let best_action = q_table[cursor.trailing_range()]
+//!     .iter()
+//!     .enumerate()
 //!     .max_by(|(_, q1), (_, q2)| q1.total_cmp(q2))
-//!     .map(|(a, _)| Action::from_index_unchecked(a))
+//!     .map(|(a, _)| Action::from_index(a))
 //!     .unwrap();
 //!
 //! assert_eq!(best_action, target);
 //! ```
 //!
+//! ### 4. Putting Sweeps + Trailing Together
+//!
+//! The idiomatic hot-loop pattern is to **sweep outer axes** with [`SweepExt`] and **slice the
+//! innermost axis** directly with [`SweepExt::trailing_slices`] (or [`SweepExt::trailing_ranges`]
+//! for mutable loops):
+//!
+//! ```rust
+//! # use stride_index::{StaticCursor, StrideIndex, StrideCursor, SweepExt, CursorOf, primitives::BoundedI32};
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, StrideIndex)]
+//! # struct VoxelCoord { x: BoundedI32<0, 7>, y: BoundedI32<0, 7>, z: BoundedI32<0, 7> }
+//! # let chunk = [1u32; VoxelCoord::CARDINALITY];
+//! let cursor = CursorOf::<VoxelCoord>::static_head().unwrap();
+//!
+//! // Sum the interior 4×4×8 sub-volume without per-z index arithmetic:
+//! let interior_sum: u32 = cursor
+//!     .sweep_range(|c| &mut c.x, 2..6)
+//!     .sweep_range(|c| &mut c.y, 2..6)
+//!     .trailing_slices(&chunk)
+//!     .flatten()
+//!     .sum();
+//!
+//! assert_eq!(interior_sum, 4 * 4 * 8);
+//! ```
+//!
+//! ## API Conventions
+//!
+//! - **Bounds triad (`foo` / `try_foo` / `foo_clamped`)**: direct methods (`new`, `set`, `set_item`,
+//!   `from_index`, `from_index_with`) are infallible and validate via `debug_assert!`; `try_*`
+//!   returns `Result<_, IndexOutOfBoundsError>`; `*_clamped` saturates to the valid range.
+//! - **Self-contained cursors**: every [`StrideCursor`] owns its `Spec` and
+//!   supports both index-space and domain-space operations without re-threading `&spec`.
+//! - **Explicit `.get()` (no `Deref`)**: bounded primitives and [`FlatCursor`] expose their underlying
+//!   value via `.get()` rather than `Deref`, keeping domain values distinct from flat indices.
+//!
 //! ## Generated Identifiers
 //!
 //! The derive and helper macros emit companion types into the **same module** with the **same visibility** as the annotated type `Foo`:
-//! - `#[derive(StrideIndex)]` generates **`FooView`** (implementing [`StrideView`]).
-//! - `#[derive(DynStrideIndex)]` generates **`FooView`**, **`FooSpec`**, and — for enums — **`Foo<Variant>Spec`** for each non-unit variant.
+//! - `#[derive(StrideIndex)]` generates **`FooCursor`** (implementing [`StrideCursor`]).
+//! - `#[derive(DynStrideIndex)]` generates **`FooCursor`**, **`FooSpec`**, and — for enums — **`Foo<Variant>Spec`** for each non-unit variant.
 //! - [`binned_f32!`] / [`binned_f64!`] generate **`Name`** and **`NameBounds`**.
 //!
 //! ## Module Guides
 //!
-//! - [`stride`] — [`StrideIndex`], [`StrideView`], row-major layout, cache locality, and subview slicing.
+//! - [`stride`] — [`StrideIndex`], [`StrideCursor`], row-major layout, cache locality, and sub-cursor slicing.
 //! - [`dynstride`] — [`DynStrideIndex`], runtime specs, and the blanket impl for static types.
-//! - [`primitives`] — built-in bounded integer, binned float, and view primitives.
+//! - [`primitives`] — built-in bounded integer, binned float, and cursor primitives.
 //! - [`primitives::custom_primitives`] — implementing [`StrideIndex`] and [`DynStrideIndex`] manually.
 //! - [`prelude`] — minimal re-export of core traits, [`IndexOutOfBoundsError`], and derives.
 //!
@@ -206,30 +279,36 @@
 //!
 //! - **`#![no_std]`**: enabled unconditionally with zero heap allocations.
 //! - **`derive`** *(default)*: re-exports `#[derive(StrideIndex)]` and `#[derive(DynStrideIndex)]`.
-//! - **`serde`** *(optional)*: enables `no_std`-compatible `Serialize`/`Deserialize` on built-in primitives and specs.
+//! - **`serde`** *(optional)*: enables `no_std`-compatible `Serialize`/`Deserialize` on built-in primitives, [`FlatCursor`], and `*Spec` types generated by `#[derive(DynStrideIndex)]`.
 //! - **32-bit / `wasm32` safety helpers**: [`assert_fits_u32`], [`fits_u32`], and [`dyn_fits_u32`].
 
 extern crate self as stride_index;
 
+mod cursor;
 pub mod dynstride;
+mod flat_cursor;
 pub mod primitives;
 pub mod stride;
 
-pub use dynstride::DynStrideIndex;
-pub use stride::{StrideIndex, StrideView};
+pub use cursor::{StaticCursor, StrideCursor, SweepExt, TrailingCursor};
+pub use dynstride::{DynStrideIndex, DynStrideIter};
+pub use flat_cursor::FlatCursor;
+pub use stride::{StrideIndex, StrideIter};
 
 #[doc(hidden)]
 pub use paste;
 
-/// Convenience alias for the [`StrideView`] associated with a static [`StrideIndex`] type.
-pub type ViewOf<T> = <T as StrideIndex>::View;
-/// Convenience alias for the [`StrideView`] associated with a dynamic [`DynStrideIndex`] type.
-pub type DynViewOf<T> = <T as DynStrideIndex>::View;
+#[cfg(feature = "serde")]
+#[doc(hidden)]
+pub use ::serde as __serde;
+
+/// Convenience alias for the [`StrideCursor`] associated with any [`StrideIndex`] or [`DynStrideIndex`] type.
+pub type CursorOf<T> = <T as DynStrideIndex>::Cursor;
 
 #[cfg(feature = "derive")]
 pub use stride_index_derive::{DynStrideIndex, StrideIndex};
 
-pub use primitives::{BoundedUsize, BoundedView, DynBoundedUsize};
+pub use primitives::{BoundedUsize, DynBoundedUsize};
 
 /// Compile-time check that `T::CARDINALITY` fits within `u32::MAX` (e.g. safe for `wasm32` / 32-bit targets).
 pub const fn assert_fits_u32<T: StrideIndex>() {
@@ -280,7 +359,7 @@ pub mod helpers {
     #[inline(always)]
     pub fn static_decode_step<T: StrideIndex>(state: &mut usize) -> T {
         let card = T::CARDINALITY;
-        let val = T::from_index_unchecked(*state % card);
+        let val = T::from_index(*state % card);
         *state /= card;
         val
     }
@@ -288,7 +367,7 @@ pub mod helpers {
     #[inline(always)]
     pub fn dynamic_decode_step<T: DynStrideIndex>(state: &mut usize, spec: &T::Spec) -> T {
         let card = T::cardinality(spec);
-        let val = T::from_index_unchecked_with(*state % card, spec);
+        let val = T::from_index_with(*state % card, spec);
         *state /= card;
         val
     }
@@ -297,8 +376,10 @@ pub mod helpers {
 /// Prelude containing strictly the core traits, types and derives.
 pub mod prelude {
     pub use crate::IndexOutOfBoundsError;
+    pub use crate::cursor::{StaticCursor, StrideCursor, SweepExt, TrailingCursor};
     pub use crate::dynstride::DynStrideIndex;
-    pub use crate::stride::{StrideIndex, StrideView};
+    pub use crate::flat_cursor::FlatCursor;
+    pub use crate::stride::StrideIndex;
     #[cfg(feature = "derive")]
     pub use stride_index_derive::{DynStrideIndex, StrideIndex};
 }

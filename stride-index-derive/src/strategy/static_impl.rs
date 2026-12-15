@@ -7,7 +7,7 @@ use syn::{Generics, Ident, Visibility};
 use super::{EnumStrategy, FieldMapping, StructEmissionData, StructStrategy};
 use crate::codegen::{
     EnumDeriveCollector, emit_variant_debug_arm, emit_variant_eq_arm, field_decode_step,
-    generate_horner_fold, generate_static_view_horner_fold,
+    generate_horner_fold, generate_static_cursor_horner_fold,
 };
 use crate::model::{ContainerFields, FieldBinding, GenericsContext, stride_index_crate};
 
@@ -22,16 +22,20 @@ impl StructStrategy for StaticStrategy {
         let krate = stride_index_crate();
         let (ty, acc) = (&f.ty, f.accessor());
 
+        let cursor_field_ty = quote!(#krate::FlatCursor<#ty>);
         FieldMapping {
             spec_field_def: None,
-            // Field type is directly BoundedView<#ty> — NO generic __V parameters!
-            view_field_def: f.def_token(vis, quote!(#krate::primitives::BoundedView<#ty>)),
-            to_view_init: f.init_token(
-                quote!(#krate::primitives::BoundedView::new_clamped(#krate::StrideIndex::index(&self.#acc))),
-            ),
-            from_view_init: f.init_token(
-                quote!(#krate::StrideIndex::from_index_unchecked(view.#acc.get())),
-            ),
+            // Field type is directly FlatCursor<#ty> — projection-free & 1-usize!
+            cursor_field_def: f.def_token(vis, cursor_field_ty.clone()),
+            cursor_field_ty,
+            // Bridge through `usize` rather than `StrideCursor::from_item`/`item` so rust-analyzer's
+            // proc-macro negative const-generic lowering bug (e.g. `BoundedI32<-1, 1>` -> `<0, 1>`)
+            // does not cause false-positive E0308 mismatches inside the derive expansion.
+            from_item_init: f.init_token(quote!(#krate::FlatCursor::new_clamped(
+                #krate::StrideIndex::index(&item.#acc)
+            ))),
+            item_init: f.init_token(quote!(#krate::StrideIndex::from_index(self.#acc.get()))),
+            spec_from_cursor_init: None,
             decode_step: field_decode_step(&f.ty, &f.val_id, None),
             read_accessor: quote!(&self.#acc),
             mut_accessor: quote!(&mut self.#acc),
@@ -51,12 +55,12 @@ impl StructStrategy for StaticStrategy {
         None
     }
 
-    fn view_generics(
+    fn cursor_generics(
         &self,
         _: usize,
         gen_ctx: &GenericsContext,
     ) -> (TokenStream, TokenStream, Option<TokenStream>) {
-        // View generics mirror the struct generics directly (e.g. <O, A> or none)
+        // Cursor generics mirror the struct generics directly (e.g. <O, A> or none)
         let struct_generics = gen_ctx.struct_generics.clone();
         let ty_generics = gen_ctx.ty_generics.clone();
         (
@@ -64,6 +68,20 @@ impl StructStrategy for StaticStrategy {
             quote!(#ty_generics),
             gen_ctx.where_clause.clone(),
         )
+    }
+
+    fn cursor_spec_type(&self, _: &Ident, _: &GenericsContext) -> TokenStream {
+        quote!(())
+    }
+
+    fn cursor_spec_body(
+        &self,
+        _: &Ident,
+        _: &GenericsContext,
+        _: &ContainerFields,
+        _: &[TokenStream],
+    ) -> TokenStream {
+        quote!(())
     }
 
     fn trait_impl(
@@ -80,21 +98,18 @@ impl StructStrategy for StaticStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let view_name = d.view_name;
+        let cursor_name = d.cursor_name;
 
-        let (card_expr, index_expr, to_view_inst, from_view_inst, decodes, constructor) = (
+        let (card_expr, index_expr, decodes, constructor) = (
             d.cardinality_expr,
             d.index_expr,
-            d.to_view_inst,
-            d.from_view_inst,
             d.decodes,
             d.constructor,
         );
 
         quote! {
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
-                // ✅ Projection-free! No <#ty as StrideIndex>::View!
-                type View = #view_name #ty_generics;
+                type Cursor = #cursor_name #ty_generics;
                 const CARDINALITY: ::core::primitive::usize = #card_expr;
 
                 #[inline(always)]
@@ -102,18 +117,14 @@ impl StructStrategy for StaticStrategy {
                     #index_expr
                 }
 
-                #[inline(always)]
-                fn to_view(&self) -> Self::View {
-                    #to_view_inst
-                }
-
-                #[inline(always)]
-                fn from_view(view: Self::View) -> Self {
-                    #from_view_inst
-                }
-
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked(index: ::core::primitive::usize) -> Self {
+                fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::CARDINALITY,
+                        "StrideIndex::from_index: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::CARDINALITY
+                    );
                     let mut state = index;
                     #(#decodes)*
                     #constructor
@@ -129,7 +140,7 @@ impl StructStrategy for StaticStrategy {
         gen_ctx: &GenericsContext,
     ) -> TokenStream {
         let krate = stride_index_crate();
-        let view_name = format_ident!("{}View", name);
+        let cursor_name = format_ident!("{}Cursor", name);
         let (impl_generics, ty_generics, where_clause) = (
             &gen_ctx.impl_generics,
             &gen_ctx.ty_generics,
@@ -138,21 +149,33 @@ impl StructStrategy for StaticStrategy {
 
         quote! {
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
-            #vis struct #view_name;
+            #vis struct #cursor_name;
 
-            impl #krate::StrideView for #view_name {
+            impl #impl_generics #krate::StrideCursor for #cursor_name #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = ();
+                #[inline(always)] fn from_item(_: &Self::Item, _: ()) -> Self { #cursor_name }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize, _: ()) -> Self {
+                    ::core::debug_assert!(index < 1, "StrideCursor::from_index: index {} out of bounds for cardinality 1", index);
+                    #cursor_name
+                }
+                #[inline(always)] fn spec(&self) -> () {}
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
                 #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..1 }
-                #[inline(always)] fn set_unchecked(&mut self, _val: ::core::primitive::usize) {}
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    ::core::debug_assert!(val < 1, "StrideCursor::set: index {} out of bounds for cardinality 1", val);
+                }
+                #[inline(always)] fn item(&self) -> Self::Item { #name }
             }
 
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
-                type View = #view_name;
+                type Cursor = #cursor_name;
                 const CARDINALITY: ::core::primitive::usize = 1;
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { 0 }
-                #[inline(always)] fn from_index_unchecked(_: ::core::primitive::usize) -> Self { Self }
-                #[inline(always)] fn to_view(&self) -> Self::View { #view_name }
-                #[inline(always)] fn from_view(_: Self::View) -> Self { Self }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(index < 1, "StrideIndex::from_index: index {} out of bounds for cardinality 1", index);
+                    Self
+                }
             }
         }
     }
@@ -166,7 +189,7 @@ impl StructStrategy for StaticStrategy {
         None
     }
 
-    fn phantom_view_field(
+    fn phantom_cursor_field(
         &self,
         _: &Visibility,
         _: &GenericsContext,
@@ -175,7 +198,7 @@ impl StructStrategy for StaticStrategy {
         None
     }
 
-    fn phantom_to_view_init(&self, _: &GenericsContext, _: bool) -> Option<TokenStream> {
+    fn phantom_to_cursor_init(&self, _: &GenericsContext, _: bool) -> Option<TokenStream> {
         None
     }
 }
@@ -189,12 +212,12 @@ impl EnumStrategy for StaticStrategy {
         &self,
         col: &mut EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         gen_ctx: &GenericsContext,
     ) {
-        col.push_unit_variant(name, view_name, var_ident, container, gen_ctx, false);
+        col.push_unit_variant(name, cursor_name, var_ident, container, gen_ctx, false);
     }
 
     fn push_composite_variant(
@@ -202,7 +225,7 @@ impl EnumStrategy for StaticStrategy {
         col: &mut EnumDeriveCollector,
         _: &Visibility,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         var_ident: &Ident,
         container: &ContainerFields,
         _: &GenericsContext,
@@ -221,7 +244,7 @@ impl EnumStrategy for StaticStrategy {
         let horner = generate_horner_fold(&field_data);
         let offset = col.current_offset();
         let val_pat = container.wrap_destructure(&quote!(#name::#var_ident));
-        let view_pat = container.wrap_destructure(&quote!(#view_name::#var_ident));
+        let cursor_pat = container.wrap_destructure(&quote!(#cursor_name::#var_ident));
 
         let var_index_expr = &horner.index_expr;
         let var_card = &horner.cardinality_expr;
@@ -230,56 +253,66 @@ impl EnumStrategy for StaticStrategy {
             .push(quote!(#val_pat => #offset + #var_index_expr));
         col.cardinality_terms.push(var_card.clone());
 
-        // View enum fields are directly BoundedView<#ty>
-        let v_fields: Vec<TokenStream> = fields
+        // Cursor enum fields are directly FlatCursor<#ty>
+        let c_fields: Vec<TokenStream> = fields
             .iter()
             .map(|f| {
                 let ty = &f.ty;
-                f.def_token(&empty_vis, quote!(#krate::primitives::BoundedView<#ty>))
+                f.def_token(&empty_vis, quote!(#krate::FlatCursor<#ty>))
             })
             .collect();
-        let v_def = container.wrap_variant_definition(&v_fields);
-        col.view_variants.push(quote!(#var_ident #v_def));
+        let c_def = container.wrap_variant_definition(&c_fields);
+        col.cursor_variants.push(quote!(#var_ident #c_def));
 
-        let to_v_inits: Vec<_> = fields
+        let to_c_inits: Vec<_> = fields
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(
-                    quote!(#krate::primitives::BoundedView::new_clamped(#krate::StrideIndex::index(#val_id))),
-                )
+                f.init_token(quote!(#krate::FlatCursor::new_clamped(
+                    #krate::StrideIndex::index(#val_id)
+                )))
             })
             .collect();
-        let to_v_inst = container.wrap_instantiation(&quote!(#view_name::#var_ident), &to_v_inits);
-        col.to_view_arms.push(quote!(#val_pat => #to_v_inst));
+        let to_c_inst =
+            container.wrap_instantiation(&quote!(#cursor_name::#var_ident), &to_c_inits);
+        col.to_cursor_arms.push(quote!(#val_pat => #to_c_inst));
 
-        let from_v_inits: Vec<_> = fields
+        let from_c_inits: Vec<_> = fields
             .iter()
             .map(|f| {
                 let val_id = &f.val_id;
-                f.init_token(quote!(#krate::StrideIndex::from_index_unchecked(#val_id.get())))
+                f.init_token(quote!(#krate::StrideIndex::from_index(#val_id.get())))
             })
             .collect();
-        let from_v_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_v_inits);
-        col.from_view_arms.push(quote!(#view_pat => #from_v_inst));
+        let from_c_inst = container.wrap_instantiation(&quote!(#name::#var_ident), &from_c_inits);
+        col.from_cursor_arms
+            .push(quote!(#cursor_pat => #from_c_inst));
 
         let field_types: Vec<_> = fields.iter().map(|f| &f.ty).collect();
-        let view_val_exprs: Vec<_> = fields
+        let cursor_val_exprs: Vec<_> = fields
             .iter()
             .map(|f| {
                 let id = &f.val_id;
                 quote!(#id.get())
             })
             .collect();
-        let v_horner = generate_static_view_horner_fold(&field_types, &view_val_exprs);
-        col.view_index_arms
-            .push(quote!(#view_pat => #offset + #v_horner));
+        let c_horner = generate_static_cursor_horner_fold(&field_types, &cursor_val_exprs);
+        col.cursor_index_arms
+            .push(quote!(#cursor_pat => #offset + #c_horner));
 
-        col.view_debug_arms.push(emit_variant_debug_arm(
-            view_name, var_ident, container, fields, false,
+        col.cursor_debug_arms.push(emit_variant_debug_arm(
+            cursor_name,
+            var_ident,
+            container,
+            fields,
+            false,
         ));
-        col.view_eq_arms.push(emit_variant_eq_arm(
-            view_name, var_ident, container, fields, false,
+        col.cursor_eq_arms.push(emit_variant_eq_arm(
+            cursor_name,
+            var_ident,
+            container,
+            fields,
+            false,
         ));
 
         let decodes: Vec<_> = fields
@@ -318,11 +351,11 @@ impl EnumStrategy for StaticStrategy {
         None
     }
 
-    fn view_stride_impl(
+    fn cursor_stride_impl(
         &self,
         col: &EnumDeriveCollector,
         name: &Ident,
-        view_name: &Ident,
+        cursor_name: &Ident,
         gen_ctx: &GenericsContext,
         total_cardinality: &TokenStream,
     ) -> TokenStream {
@@ -332,15 +365,27 @@ impl EnumStrategy for StaticStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let view_index_arms = &col.view_index_arms;
+        let (cursor_index_arms, to_cursor_arms, from_cursor_arms) = (
+            &col.cursor_index_arms,
+            &col.to_cursor_arms,
+            &col.from_cursor_arms,
+        );
 
         quote! {
-            impl #impl_generics #krate::StrideView for #view_name #ty_generics #where_clause {
-                #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#view_index_arms,)* } }
-                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..#total_cardinality }
-                #[inline(always)] fn set_unchecked(&mut self, val: ::core::primitive::usize) {
-                    *self = <#name #ty_generics as #krate::StrideIndex>::from_index_unchecked(val).to_view();
+            impl #impl_generics #krate::StrideCursor for #cursor_name #ty_generics #where_clause {
+                type Item = #name #ty_generics;
+                type Spec = ();
+                #[inline(always)] fn from_item(item: &Self::Item, _: ()) -> Self { match item { #(#to_cursor_arms,)* } }
+                #[inline(always)] fn from_index(index: ::core::primitive::usize, _: ()) -> Self {
+                    Self::from_item(&<#name #ty_generics as #krate::StrideIndex>::from_index(index), ())
                 }
+                #[inline(always)] fn spec(&self) -> () {}
+                #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#cursor_index_arms,)* } }
+                #[inline(always)] fn range(&self) -> ::core::ops::Range<::core::primitive::usize> { 0..#total_cardinality }
+                #[inline(always)] fn set(&mut self, val: ::core::primitive::usize) {
+                    *self = Self::from_index(val, ());
+                }
+                #[inline(always)] fn item(&self) -> Self::Item { match self { #(#from_cursor_arms,)* } }
             }
         }
     }
@@ -358,23 +403,22 @@ impl EnumStrategy for StaticStrategy {
             &gen_ctx.ty_generics,
             &gen_ctx.where_clause,
         );
-        let view_name = format_ident!("{}View", name);
-        let (index_arms, to_view_arms, from_view_arms, from_index_branches) = (
-            &col.index_arms,
-            &col.to_view_arms,
-            &col.from_view_arms,
-            &col.from_index_branches,
-        );
+        let cursor_name = format_ident!("{}Cursor", name);
+        let (index_arms, from_index_branches) = (&col.index_arms, &col.from_index_branches);
 
         quote! {
             impl #impl_generics #krate::StrideIndex for #name #ty_generics #where_clause {
-                type View = #view_name #ty_generics;
+                type Cursor = #cursor_name #ty_generics;
                 const CARDINALITY: ::core::primitive::usize = #total_cardinality;
                 #[inline(always)] fn index(&self) -> ::core::primitive::usize { match self { #(#index_arms,)* } }
-                #[inline(always)] fn to_view(&self) -> Self::View { match self { #(#to_view_arms,)* } }
-                #[inline(always)] fn from_view(view: Self::View) -> Self { match view { #(#from_view_arms,)* } }
                 #[allow(unused_mut, unused_variables)]
-                fn from_index_unchecked(index: ::core::primitive::usize) -> Self {
+                fn from_index(index: ::core::primitive::usize) -> Self {
+                    ::core::debug_assert!(
+                        index < Self::CARDINALITY,
+                        "StrideIndex::from_index: index {} out of bounds for cardinality {}",
+                        index,
+                        Self::CARDINALITY
+                    );
                     let mut state = index;
                     #(#from_index_branches)*
                     unreachable!()

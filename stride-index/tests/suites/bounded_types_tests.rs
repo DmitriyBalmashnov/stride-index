@@ -2,15 +2,15 @@
 mod tests {
     use stride_index::helpers::{dynamic_decode_step, static_decode_step};
     use stride_index::primitives::*;
-    use stride_index::{DynStrideIndex, StrideView};
+    use stride_index::{DynStrideIndex, StrideCursor, StrideIndex};
 
     #[test]
     fn test_single_value_bounds() {
         assert_eq!(BoundedI32::<3, 3>::CARDINALITY, 1);
         let val = BoundedI32::<3, 3>::from(3);
         assert_eq!(val.index(), 0);
-        assert_eq!(BoundedI32::<3, 3>::from_index(0).unwrap().get(), 3);
-        assert!(BoundedI32::<3, 3>::from_index(100).is_err());
+        assert_eq!(BoundedI32::<3, 3>::from_index(0).get(), 3);
+        assert!(BoundedI32::<3, 3>::try_from_index(100).is_err());
         assert_eq!(BoundedI32::<3, 3>::from_index_clamped(100).get(), 3);
     }
 
@@ -21,26 +21,26 @@ mod tests {
 
         let val = DynBoundedI32(-2);
         assert_eq!(val.index_with(&spec), 0);
-        assert_eq!(DynBoundedI32::from_index_with(0, &spec).unwrap().0, -2);
-        assert_eq!(DynBoundedI32::from_index_with(6, &spec).unwrap().0, 4);
-        assert!(DynBoundedI32::from_index_with(100, &spec).is_err());
+        assert_eq!(DynBoundedI32::from_index_with(0, &spec).0, -2);
+        assert_eq!(DynBoundedI32::from_index_with(6, &spec).0, 4);
+        assert!(DynBoundedI32::try_from_index_with(100, &spec).is_err());
         assert_eq!(DynBoundedI32::from_index_clamped_with(100, &spec).0, 4);
     }
 
     #[test]
-    fn test_stride_view_set_clamping() {
-        let mut static_view = BoundedUsize::<5>::new(2).unwrap();
-        assert_eq!(static_view.index(), 2);
-        assert!(static_view.set(4).is_ok());
-        assert_eq!(static_view.index(), 4);
-        assert!(static_view.set(100).is_err());
-        static_view.set_clamped(100);
-        assert_eq!(static_view.index(), 4);
+    fn test_stride_cursor_set_clamping() {
+        let mut static_cursor = BoundedUsize::<5>::new(2);
+        assert_eq!(static_cursor.index(), 2);
+        assert!(static_cursor.try_set(4).is_ok());
+        assert_eq!(static_cursor.index(), 4);
+        assert!(static_cursor.try_set(100).is_err());
+        static_cursor.set_clamped(100);
+        assert_eq!(static_cursor.index(), 4);
 
-        let mut dyn_view = DynBoundedUsize::new(1, 3).unwrap();
-        assert!(dyn_view.set(100).is_err());
-        dyn_view.set_clamped(100);
-        assert_eq!(dyn_view.index(), 2);
+        let mut dyn_cursor = DynBoundedUsize::new(1, 3);
+        assert!(dyn_cursor.try_set(100).is_err());
+        dyn_cursor.set_clamped(100);
+        assert_eq!(dyn_cursor.index(), 2);
     }
 
     #[test]
