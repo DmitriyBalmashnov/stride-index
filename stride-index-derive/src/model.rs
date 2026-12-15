@@ -14,6 +14,50 @@ pub fn stride_index_crate() -> TokenStream {
     }
 }
 
+#[cfg(feature = "serde")]
+fn stride_index_serde_crate_str() -> String {
+    match crate_name("stride-index") {
+        Ok(FoundCrate::Itself) => "::stride_index::__serde".to_string(),
+        Ok(FoundCrate::Name(name)) => format!("::{name}::__serde"),
+        Err(_) => "::stride_index::__serde".to_string(),
+    }
+}
+
+#[cfg(feature = "serde")]
+pub fn serde_spec_attrs(is_generic: bool, bound_types: &[TokenStream]) -> TokenStream {
+    let krate = stride_index_crate();
+    let serde_crate = stride_index_serde_crate_str();
+    if is_generic {
+        let ser_bounds: Vec<String> = bound_types
+            .iter()
+            .map(|ty| format!("{ty}: {serde_crate}::Serialize"))
+            .collect();
+        let de_bounds: Vec<String> = bound_types
+            .iter()
+            .map(|ty| format!("{ty}: {serde_crate}::Deserialize<'de>"))
+            .collect();
+        let ser_bound = ser_bounds.join(", ");
+        let de_bound = de_bounds.join(", ");
+        quote! {
+            #[derive(#krate::__serde::Serialize, #krate::__serde::Deserialize)]
+            #[serde(
+                crate = #serde_crate,
+                bound(serialize = #ser_bound, deserialize = #de_bound)
+            )]
+        }
+    } else {
+        quote! {
+            #[derive(#krate::__serde::Serialize, #krate::__serde::Deserialize)]
+            #[serde(crate = #serde_crate)]
+        }
+    }
+}
+
+#[cfg(not(feature = "serde"))]
+pub fn serde_spec_attrs(_is_generic: bool, _bound_types: &[TokenStream]) -> TokenStream {
+    TokenStream::new()
+}
+
 pub struct FieldBinding {
     pub index: usize,
     pub ident: Option<Ident>,
@@ -238,14 +282,23 @@ impl<'a> GenericsContext<'a> {
     }
 
     pub fn phantom_def(&self, vis: &Visibility, is_named: bool) -> Option<TokenStream> {
+        self.phantom_def_with_attrs(vis, is_named, TokenStream::new())
+    }
+
+    pub fn phantom_def_with_attrs(
+        &self,
+        vis: &Visibility,
+        is_named: bool,
+        attrs: TokenStream,
+    ) -> Option<TokenStream> {
         if !self.is_generic {
             return None;
         }
         let types = &self.type_params;
         if is_named {
-            Some(quote! { #vis _marker: ::core::marker::PhantomData<fn() -> (#(#types),*)> })
+            Some(quote! { #attrs #vis _marker: ::core::marker::PhantomData<fn() -> (#(#types),*)> })
         } else {
-            Some(quote! { #vis ::core::marker::PhantomData<fn() -> (#(#types),*)> })
+            Some(quote! { #attrs #vis ::core::marker::PhantomData<fn() -> (#(#types),*)> })
         }
     }
 

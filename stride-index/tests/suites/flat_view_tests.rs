@@ -14,6 +14,7 @@ struct GridPos {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct GridSpec {
     width: usize,
     height: usize,

@@ -11,6 +11,9 @@ mod enum_view_tests;
 mod flat_view_tests;
 #[path = "suites/generics_tests.rs"]
 mod generics_tests;
+#[cfg(feature = "serde")]
+#[path = "suites/serde_tests.rs"]
+mod serde_tests;
 #[path = "suites/struct_view_tests.rs"]
 mod struct_view_tests;
 #[path = "suites/view_invariant_tests.rs"]

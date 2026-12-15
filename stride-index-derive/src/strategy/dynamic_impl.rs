@@ -8,7 +8,9 @@ use crate::codegen::{
     emit_variant_debug_arm, emit_variant_eq_arm, field_decode_step, generate_horner_fold,
     generate_view_mixed_radix, to_snake_case,
 };
-use crate::model::{ContainerFields, FieldBinding, GenericsContext, stride_index_crate};
+use crate::model::{
+    ContainerFields, FieldBinding, GenericsContext, serde_spec_attrs, stride_index_crate,
+};
 
 pub struct DynamicStrategy;
 
@@ -48,11 +50,20 @@ impl StructStrategy for DynamicStrategy {
         fields: &[FieldBinding],
         spec_fields: &[TokenStream],
     ) -> Option<TokenStream> {
+        let krate = stride_index_crate();
         let spec_name = format_ident!("{}Spec", name);
         let struct_generics = &gen_ctx.struct_generics;
         let impl_generics = &gen_ctx.impl_generics;
         let ty_generics = &gen_ctx.ty_generics;
         let where_clause = &gen_ctx.where_clause;
+        let bound_types: Vec<TokenStream> = fields
+            .iter()
+            .map(|f| {
+                let ty = &f.ty;
+                quote!(<#ty as #krate::DynStrideIndex>::Spec)
+            })
+            .collect();
+        let serde_attrs = serde_spec_attrs(gen_ctx.is_generic, &bound_types);
         let spec_def =
             container.emit_struct_def(vis, &spec_name, struct_generics, where_clause, spec_fields);
         let spec_debug = emit_struct_debug(&spec_name, container, fields);
@@ -60,6 +71,7 @@ impl StructStrategy for DynamicStrategy {
         let spec_hash = emit_struct_hash(fields);
 
         Some(quote! {
+            #serde_attrs
             #spec_def
             impl #impl_generics ::core::marker::Copy for #spec_name #ty_generics #where_clause {}
             impl #impl_generics ::core::clone::Clone for #spec_name #ty_generics #where_clause {
@@ -168,8 +180,11 @@ impl StructStrategy for DynamicStrategy {
             &gen_ctx.where_clause,
         );
 
+        let serde_attrs = serde_spec_attrs(false, &[]);
+
         quote! {
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #serde_attrs
             #vis struct #spec_name;
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
             #vis struct #view_name;
@@ -208,7 +223,11 @@ impl StructStrategy for DynamicStrategy {
         gen_ctx: &GenericsContext,
         is_named: bool,
     ) -> Option<TokenStream> {
-        gen_ctx.phantom_def(vis, is_named)
+        #[cfg(feature = "serde")]
+        let attrs = quote!(#[serde(skip)]);
+        #[cfg(not(feature = "serde"))]
+        let attrs = TokenStream::new();
+        gen_ctx.phantom_def_with_attrs(vis, is_named, attrs)
     }
 
     fn phantom_view_field(
@@ -286,12 +305,15 @@ impl EnumStrategy for DynamicStrategy {
                 })
                 .collect();
 
+            let sub_serde_attrs = serde_spec_attrs(false, &[]);
             col.sub_spec_struct_defs.push(quote! {
                 #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+                #sub_serde_attrs
                 #vis struct #sub_spec_name { #(#sub_spec_fields),* }
             });
             col.spec_struct_fields
                 .push(quote!(pub #var_spec_field: #sub_spec_name));
+            col.spec_bound_types.push(quote!(#sub_spec_name));
 
             let v_fields: Vec<TokenStream> = fields
                 .iter()
@@ -315,6 +337,7 @@ impl EnumStrategy for DynamicStrategy {
                     quote!(<#ty as #krate::DynStrideIndex>::Spec)
                 })
                 .collect();
+            col.spec_bound_types.extend(spec_types.iter().cloned());
             if fields.len() == 1 {
                 col.spec_struct_fields
                     .push(quote!(pub #var_spec_field: #(#spec_types)*));
@@ -473,9 +496,11 @@ impl EnumStrategy for DynamicStrategy {
         let struct_generics = &gen_ctx.struct_generics;
         let where_clause = &gen_ctx.where_clause;
         let (sub_specs, spec_fields) = (&col.sub_spec_struct_defs, &col.spec_struct_fields);
+        let serde_attrs = serde_spec_attrs(gen_ctx.is_generic, &col.spec_bound_types);
         Some(quote! {
             #(#sub_specs)*
             #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash)]
+            #serde_attrs
             #vis struct #spec_name #struct_generics #where_clause { #(#spec_fields),* }
         })
     }

@@ -27,6 +27,7 @@ impl<'a> FieldSequence<'a> {
 #[derive(Default)]
 pub struct EnumDeriveCollector {
     pub spec_struct_fields: Vec<TokenStream>,
+    pub spec_bound_types: Vec<TokenStream>,
     pub sub_spec_struct_defs: Vec<TokenStream>,
     pub view_variants: Vec<TokenStream>,
     pub view_index_arms: Vec<TokenStream>,

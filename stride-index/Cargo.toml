@@ -23,7 +23,7 @@ rstest = "0.26.1"
 [features]
 default = ["derive"]
 derive = ["dep:stride-index-derive"]
-serde = ["dep:serde"]
+serde = ["dep:serde", "stride-index-derive?/serde"]
 
 [package.metadata.docs.rs]
 all-features = true
