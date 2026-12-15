@@ -12,7 +12,7 @@ keywords = ["no-std", "indexing", "derive", "multidimensional", "bijection"]
 categories = ["data-structures", "no-std", "algorithms"]
 
 [dependencies]
-stride-index-derive = { version = "0.1.0", path = "../stride-index-derive", optional = true }
+stride-index-derive = { version = "0.2.0", path = "../stride-index-derive", optional = true }
 paste = "1.0"
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
 
